@@ -1,0 +1,604 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Unit {
+  id             String   @id
+  code           String   @unique
+  name           String
+  supervisorName String
+  phone          String   @default("")
+  location           String   @default("")
+  supervisorWorkerId String?
+  status             String   @default("active") // active | inactive
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+
+  users              User[]
+  workers            Worker[]
+  machines           Machine[]
+  crewBundles        CrewBundle[]
+  dailySubmissions   DailySubmission[]
+  slotUnlocks        SlotUnlock[]
+  assignmentHistory  WorkerAssignmentHistory[]
+  transfersFrom      TransferRequest[] @relation("TransferFrom")
+  transfersTo        TransferRequest[] @relation("TransferTo")
+  guestsFrom         GuestAssignment[] @relation("GuestFrom")
+  guestsTo           GuestAssignment[] @relation("GuestTo")
+  unlockRequests     UnlockRequest[]
+}
+
+model User {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  passwordHash String
+  fullName     String
+  role         String   // SUPERVISOR | SITE_SUPERVISOR | MANAGER | ADMIN_HR | PANTRY
+  unitId       String?
+  unit         Unit?    @relation(fields: [unitId], references: [id])
+  workerId     String?  // Optional link to Worker.id when assigned via Worker edit
+  hasHrAccess        Boolean @default(false) // Dual role: also has ADMIN_HR portal access
+  hasPantryAccess    Boolean @default(false) // Dual role: also has PANTRY portal access
+  muteReminders      Boolean @default(false) // Pause 09:00 AM daily reminder while on leave
+  isActive           Boolean @default(true)
+  mustChangePassword Boolean @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([unitId])
+}
+
+model Worker {
+  id               String   @id
+  code             String   @unique
+  firstName        String
+  lastName         String
+  fullName         String
+  role             String
+  empType          String   // پرسنل | نظارت | مشاور | کرمان
+  unitId           String
+  unit             Unit     @relation(fields: [unitId], references: [id])
+  status           String   @default("active") // active | inactive
+  phone            String   @default("")
+  nationalId       String   @default("")
+  birthDate        String   @default("")
+  bankName         String   @default("")
+  iban             String   @default("")
+  baseSalary24Days Float?
+  startDate        String   @default("")
+  exitDate         String   @default("")
+  exitReason       String   @default("")
+  monthNote        String   @default("")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  attendanceRecords AttendanceRecord[]
+  assignmentHistory WorkerAssignmentHistory[]
+  monthlyPayrolls   WorkerMonthlyPayroll[]
+  rateHistory       WorkerRateHistory[]
+
+  @@index([unitId])
+  @@index([empType])
+  @@index([status])
+}
+
+model Machine {
+  id            String   @id
+  code          String   @unique
+  type          String
+  ownershipType String   // RENTED | COMPANY
+  isKeyHandover Boolean  @default(false) // استیجاری سوئیچ تحویل (بدون راننده — راننده از شرکت است؛ در ناهار استیجاری نیاید)
+  category      String   // LIGHT | HEAVY
+  ownerName     String   @default("")
+  operatorName  String   @default("—")
+  unitId        String
+  unit          Unit     @relation(fields: [unitId], references: [id])
+  unitRate      Float    @default(0)
+  deduction     Float    @default(0)
+  status        String   @default("active") // active | inactive
+  startDate     String   @default("")
+  exitDate      String   @default("")
+  exitReason    String   @default("")
+  monthNote     String   @default("")
+  bankName      String   @default("")
+  iban          String   @default("")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  logs        MachineLog[]
+  monthlyMeta MachineMonthlyMeta[]
+  rateHistory MachineRateHistory[]
+
+  @@index([ownershipType])
+  @@index([category])
+  @@index([unitId])
+}
+
+model MachineMonthlyMeta {
+  id        String   @id @default(cuid())
+  machineId String
+  machine   Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  monthKey  String
+  unitRate  Float?
+  deduction Float    @default(0)
+  note      String   @default("")
+  updatedAt DateTime @updatedAt
+
+  @@unique([machineId, monthKey])
+  @@index([monthKey])
+}
+
+model AttendanceRecord {
+  id             String   @id @default(cuid())
+  workerId       String
+  worker         Worker   @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  monthKey       String   // e.g. 1405-07
+  jYear          Int
+  jMonth         Int
+  jDay           Int
+  dateKey        String   // YYYY-MM-DD (Gregorian)
+  status         String   // present | absent | leave | mission | settled | unlogged
+  baseHours      Float    @default(0)
+  overtime       Float    @default(0)
+  totalHours     Float    @default(0)
+  note           String   @default("")
+  recordedUnitId String?
+  updatedById    String?
+  updatedAt      DateTime @updatedAt
+
+  @@unique([workerId, monthKey, jDay])
+  @@index([monthKey, jDay])
+  @@index([dateKey])
+}
+
+model MachineLog {
+  id              String   @id @default(cuid())
+  machineId       String
+  machine         Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  monthKey        String   // e.g. 1405-08
+  jYear           Int
+  jMonth          Int
+  jDay            Int
+  dateKey         String   // YYYY-MM-DD (Gregorian)
+  status          String   // active | standby | breakdown | unlogged
+  hours           Float    @default(0)
+  stopNoWork      Boolean  @default(false)
+  stopUnavailable Boolean  @default(false)
+  stopRepair      Boolean  @default(false)
+  stopWeather     Boolean  @default(false)
+  note            String   @default("")
+  recordedUnitId  String?
+  updatedById     String?
+  updatedAt       DateTime @updatedAt
+
+  @@unique([machineId, monthKey, jDay])
+  @@index([monthKey, jDay])
+  @@index([dateKey])
+}
+
+model MonthState {
+  monthKey    String    @id
+  jYear       Int
+  jMonth      Int
+  daysInMonth Int
+  isLocked    Boolean   @default(false)
+  lockedBy    String?
+  lockedAt    DateTime?
+  lockReason  String    @default("")
+}
+
+model DailySubmission {
+  id          String   @id @default(cuid())
+  unitId      String
+  unit        Unit     @relation(fields: [unitId], references: [id])
+  dateKey     String
+  monthKey    String
+  jDay        Int
+  submittedBy String
+  submittedAt DateTime @default(now())
+
+  @@unique([unitId, dateKey])
+  @@index([dateKey])
+}
+
+model SlotUnlock {
+  id         String    @id @default(cuid())
+  unitId     String
+  unit       Unit      @relation(fields: [unitId], references: [id])
+  dateKey    String
+  reason     String
+  unlockedBy String
+  unlockedAt DateTime  @default(now())
+  expiresAt  DateTime?
+
+  @@unique([unitId, dateKey])
+}
+
+model UnlockRequest {
+  id               String    @id @default(cuid())
+  unitId           String
+  unit             Unit      @relation(fields: [unitId], references: [id])
+  dateKey          String
+  monthKey         String
+  jDay             Int
+  scope            String    @default("attendance") // attendance | machinery
+  targetAudience   String    @default("manager")    // manager | hr_notify
+  requestMode      String    @default("timed_unlock") // timed_unlock | direct_apply
+  requestedMinutes Int       @default(240)
+  reason           String
+  proposedJson     String    @default("[]")
+  status           String    @default("pending") // pending | approved_unlock | approved_applied | rejected
+  requestedById    String
+  requestedByName  String
+  reviewedByName   String    @default("")
+  reviewNote       String    @default("")
+  grantedMinutes   Int?
+  expiresAt        DateTime?
+  createdAt        DateTime  @default(now())
+  reviewedAt       DateTime?
+
+  @@index([status])
+  @@index([unitId, dateKey])
+}
+
+model WorkerMonthlyPayroll {
+  id                     String   @id @default(cuid())
+  workerId               String
+  worker                 Worker   @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  monthKey               String
+  entitledLeave          Float    @default(0)
+  sickLeave              Float    @default(0)
+  insuranceDeduction     Float    @default(0)
+  supplementaryInsurance Float    @default(0)
+  advanceDeduction       Float    @default(0)
+  miscDeduction          Float    @default(0)
+  deductionItemsJson     String   @default("[]")
+  bonus                  Float    @default(0)
+  note                   String   @default("")
+  updatedAt              DateTime @updatedAt
+
+  @@unique([workerId, monthKey])
+  @@index([monthKey])
+}
+
+model GuestAssignment {
+  id         String   @id @default(cuid())
+  dateKey    String
+  kind       String   // worker | machine
+  itemId     String
+  fromUnitId String
+  fromUnit   Unit     @relation("GuestFrom", fields: [fromUnitId], references: [id])
+  toUnitId   String
+  toUnit     Unit     @relation("GuestTo", fields: [toUnitId], references: [id])
+  createdBy  String
+  createdAt  DateTime @default(now())
+
+  @@unique([dateKey, kind, itemId])
+  @@index([dateKey, toUnitId])
+  @@index([kind, itemId])
+}
+
+model TransferRequest {
+  id          String   @id @default(cuid())
+  kind        String   // worker | machine | bundle
+  itemIdsJson String
+  fromUnitId  String
+  fromUnit    Unit     @relation("TransferFrom", fields: [fromUnitId], references: [id])
+  toUnitId    String
+  toUnit      Unit     @relation("TransferTo", fields: [toUnitId], references: [id])
+  mode        String   @default("temp") // temp | perm
+  startDate   String   @default("")
+  endDate     String   @default("")
+  reason      String   @default("")
+  status          String   @default("pending_counterpart") // pending_counterpart | pending_manager | active | completed | rejected
+  requestedBy     String
+  requestedByUnitId String @default("")
+  createdAt       DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([fromUnitId])
+  @@index([toUnitId])
+  @@index([status, createdAt])
+}
+
+model CrewBundle {
+  id             String   @id @default(cuid())
+  name           String
+  unitId         String
+  unit           Unit     @relation(fields: [unitId], references: [id])
+  workerIdsJson  String   @default("[]")
+  machineIdsJson String   @default("[]")
+  createdAt      DateTime @default(now())
+
+  @@index([unitId])
+}
+
+model WorkerAssignmentHistory {
+  id        String   @id @default(cuid())
+  workerId  String
+  worker    Worker   @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  unitId    String
+  unit      Unit     @relation(fields: [unitId], references: [id])
+  fromDate  String
+  toDate    String
+  note      String   @default("")
+  kind      String   @default("current") // current | hist | guest
+  createdAt DateTime @default(now())
+
+  @@index([workerId])
+}
+
+model CustomHoliday {
+  id       String @id @default(cuid())
+  monthKey String
+  jYear    Int
+  jMonth   Int
+  jDay     Int
+  title    String
+
+  @@unique([monthKey, jDay])
+  @@index([monthKey])
+}
+
+model AlertFollowUp {
+  alertId   String   @id
+  status    String   @default("new") // new | review | progress | done
+  note      String   @default("")
+  updatedBy String   @default("")
+  updatedAt DateTime @updatedAt
+}
+
+model SystemSetting {
+  id                 String   @id @default("default")
+  projectName        String   @default("پروژه خط انتقال گاز ۵۶ اینچ کارگاه نمونه - تبریز")
+  companyName        String   @default("شرکت نمونه")
+  subdomainLabel     String   @default("attendance.example.com")
+  standardShiftHours Int      @default(10)
+  lockHours          Int      @default(48)
+  activeMonthKey     String   @default("1405-10")
+  transferPolicy     String   @default("require_approval") // free_notify | require_approval
+  logoDataUrl            String   @default("")
+  appIconDataUrl         String   @default("")
+  maxLeaveDays       Int      @default(7)
+  maxAbsentDays      Int      @default(3)
+  maxDailyOt         Int      @default(4)
+  maxMonthlyOt       Int      @default(60)
+  maxBreakdownDays   Int      @default(3)
+  maxStandbyDays     Int      @default(5)
+  sigPreparer          String   @default("تهیه کننده")
+  sigReviewer          String   @default("تایید کننده")
+  sigApprover          String   @default("تصویب کننده")
+  payrollFormulaMode   String   @default("base24") // base24 | month_days
+  includeOvertimePay     Boolean  @default(true)
+  overtimeCoeff          Float    @default(1.4)
+  defaultUnlockMinutes   Int      @default(240)
+  pantryDinnerEnabled    Boolean  @default(false)
+  pantryBreakfastEnabled Boolean  @default(false)
+  pantryReminderEnabled  Boolean  @default(true)
+  updatedAt              DateTime @updatedAt
+}
+
+model PantryGroup {
+  id        String   @id @default(cuid())
+  code      String   @unique // supervision_client | guests | pantry_staff
+  name      String
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  counts PantryManualCount[]
+}
+
+model PantryManualCount {
+  id             String      @id @default(cuid())
+  dateKey        String      // YYYY-MM-DD
+  monthKey       String      // e.g. 1405-10
+  jYear          Int
+  jMonth         Int
+  jDay           Int
+  groupId        String
+  group          PantryGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  lunchCount     Int         @default(0)
+  dinnerCount    Int         @default(0)
+  breakfastCount Int         @default(0)
+  isVerified     Boolean     @default(false)
+  verifiedBy     String      @default("")
+  verifiedAt     DateTime?
+  note           String      @default("")
+  updatedById    String?
+  updatedAt      DateTime    @updatedAt
+
+  @@unique([dateKey, groupId])
+  @@index([dateKey])
+  @@index([monthKey])
+}
+
+model PantryDaySummary {
+  dateKey     String    @id // YYYY-MM-DD
+  monthKey    String
+  jYear       Int
+  jMonth      Int
+  jDay        Int
+  status      String    @default("open") // open | finalized
+  foodNote    String    @default("") // e.g. "۱۲ پرس خوراک، ۵۸ پرس چلوخورشت"
+  finalizedBy String    @default("")
+  finalizedAt DateTime?
+  updatedAt   DateTime  @updatedAt
+
+  @@index([monthKey])
+}
+
+model WorkerRateHistory {
+  id                 String   @id @default(cuid())
+  workerId           String
+  worker             Worker   @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  effectiveFromDate  String   // Jalali YYYY/MM/DD e.g. 1406/01/01
+  effectiveFromMonth String   // YYYY-MM e.g. 1406-01
+  baseSalary24Days   Float
+  reason             String   @default("")
+  createdBy          String   @default("")
+  createdAt          DateTime @default(now())
+
+  @@index([workerId, effectiveFromMonth])
+}
+
+model MachineRateHistory {
+  id                 String   @id @default(cuid())
+  machineId          String
+  machine            Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  effectiveFromDate  String   // Jalali YYYY/MM/DD e.g. 1406/01/01
+  effectiveFromMonth String   // YYYY-MM e.g. 1406-01
+  unitRate           Float
+  reason             String   @default("")
+  createdBy          String   @default("")
+  createdAt          DateTime @default(now())
+
+  @@index([machineId, effectiveFromMonth])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  type      String   // save | unlock | reassign | transfer | settings | alert | worker | machine | import
+  actor     String
+  detail    String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model PantryMealDelivery {
+  id          String    @id @default(cuid())
+  dateKey     String
+  monthKey    String
+  jYear       Int
+  jMonth      Int
+  jDay        Int
+  workerId    String
+  delivered   Boolean   @default(false)
+  deliveredAt DateTime?
+  deliveredBy String    @default("")
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([dateKey, workerId])
+  @@index([dateKey])
+  @@index([monthKey])
+}
+
+model PantryLocationSplit {
+  id        String   @id @default(cuid())
+  dateKey   String
+  monthKey  String
+  jYear     Int
+  jMonth    Int
+  jDay      Int
+  unitId    String
+  location  String
+  count     Int      @default(0)
+  note      String   @default("")
+  updatedBy String   @default("")
+  updatedAt DateTime @updatedAt
+
+  @@index([dateKey, unitId])
+  @@index([monthKey])
+}
+
+model PantryLunchOptOut {
+  id          String   @id @default(cuid())
+  dateKey     String
+  monthKey    String
+  personKey   String
+  section     String   // personnel | rented
+  displayName String
+  optedOut    Boolean  @default(true)
+  updatedBy   String   @default("")
+  updatedAt   DateTime @updatedAt
+
+  @@unique([dateKey, personKey])
+  @@index([dateKey])
+}
+
+model PantryManualEntry {
+  id         String   @id @default(cuid())
+  dateKey    String
+  monthKey   String
+  jYear      Int
+  jMonth     Int
+  jDay       Int
+  section    String   // client | guest
+  fullName   String
+  count      Int      @default(1)
+  hostUnitId String?
+  note       String   @default("")
+  createdBy  String   @default("")
+  createdAt  DateTime @default(now())
+
+  @@index([dateKey, section])
+  @@index([monthKey])
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  userAgent String   @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model UserNotification {
+  id          String    @id @default(cuid())
+  userId      String
+  category    String    @default("general") // reminder | warning | birthday | general | comment
+  title       String
+  body        String
+  linkTab     String    @default("")
+  senderName  String    @default("")
+  isRead      Boolean   @default(false)
+  readAt      DateTime?
+  dismissedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([userId, isRead, dismissedAt])
+  @@index([createdAt])
+}
+
+model AttendanceComment {
+  id                String    @id @default(cuid())
+  workerId          String
+  monthKey          String
+  jDay              Int
+  dateKey           String
+  authorId          String
+  authorName        String
+  authorRole        String
+  body              String
+  suggestedStatus   String    @default("")
+  suggestedOvertime Float?
+  applyStatus       String    @default("pending") // pending | applied | rejected
+  reviewedBy        String    @default("")
+  reviewedAt        DateTime?
+  createdAt         DateTime  @default(now())
+
+  @@index([monthKey, applyStatus])
+  @@index([workerId, monthKey, jDay])
+}
+
+model ImportMismatchReport {
+  id                String   @id @default(cuid())
+  sourceFile        String
+  sourceName        String
+  matchedWorkerId   String?
+  matchedWorkerName String?
+  mismatchType      String   // SPELLING_VARIANT | UNMATCHED
+  detail            String   @default("")
+  createdAt         DateTime @default(now())
+}
