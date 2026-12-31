@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { hasHrPrivileges, requireUser } from "@/lib/auth";
+import { isSupervisionUnit } from "@/lib/domain";
 import { getMonthTitleFa } from "@/lib/jalali";
 
 const customItemSchema = z.object({
@@ -23,12 +24,80 @@ const rowSchema = z.object({
   note: z.string().max(400).optional(),
 });
 
-function sanitizeDeductionItemsJson(raw?: string): string | undefined {
+function extractLockedItems(existingRaw?: string | null): Array<{ title: string; amount: number; locked: true; externalRef?: string; source?: string }> {
+  if (!existingRaw) return [];
+  try {
+    const parsed = JSON.parse(existingRaw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((it) => it && typeof it === "object" && (it.locked === true || typeof it.externalRef === "string"))
+      .map((it) => ({
+        title: String(it.title || "").trim(),
+        amount: Math.max(0, Math.round(Number(it.amount) || 0)),
+        locked: true as const,
+        ...(typeof it.externalRef === "string" && it.externalRef ? { externalRef: it.externalRef } : {}),
+        ...(typeof it.source === "string" && it.source ? { source: it.source } : {}),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+function sanitizeDeductionItemsJson(
+  raw?: string,
+  existingRaw?: string | null,
+  allowLockedOverride = false,
+  actorName = ""
+): { json: string; overriddenRefs: { externalRef: string; amount: number; deleted: boolean }[] } | undefined {
   if (raw === undefined) return undefined;
+  const lockedExisting = extractLockedItems(existingRaw);
+  const existingByRef = new Map(lockedExisting.filter((x) => x.externalRef).map((x) => [x.externalRef!, x]));
+  const overriddenRefs: { externalRef: string; amount: number; deleted: boolean }[] = [];
+  const nowIso = new Date().toISOString();
+
   try {
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return "[]";
-    const cleaned = parsed
+    if (!Array.isArray(parsed)) return { json: JSON.stringify(lockedExisting), overriddenRefs };
+
+    if (allowLockedOverride) {
+      const seenRefs = new Set<string>();
+      const cleaned = parsed.slice(0, 30).reduce((acc: Array<Record<string, unknown>>, it: Record<string, unknown>) => {
+        if (!it || typeof it !== "object") return acc;
+        const title = String(it.title || "").trim().slice(0, 120);
+        const amount = Math.max(0, Math.round(Number(it.amount) || 0));
+        if (!title && amount <= 0) return acc;
+        const extRef = typeof it.externalRef === "string" && it.externalRef ? it.externalRef : undefined;
+        if (extRef) {
+          seenRefs.add(extRef);
+          const prev = existingByRef.get(extRef);
+          const changed = !prev || prev.amount !== amount || prev.title !== title;
+          if (changed) overriddenRefs.push({ externalRef: extRef, amount, deleted: false });
+          acc.push({
+            title,
+            amount,
+            locked: true,
+            externalRef: extRef,
+            source: typeof it.source === "string" ? it.source : "nasr-anbar",
+            ...(changed || it.manualOverride
+              ? { manualOverride: true, overrideBy: actorName || String(it.overrideBy || ""), overrideAt: nowIso }
+              : {}),
+          });
+        } else {
+          acc.push({ title, amount });
+        }
+        return acc;
+      }, []);
+
+      for (const [ref] of existingByRef) {
+        if (!seenRefs.has(ref)) {
+          overriddenRefs.push({ externalRef: ref, amount: 0, deleted: true });
+        }
+      }
+      return { json: JSON.stringify(cleaned), overriddenRefs };
+    }
+
+    const manualCleaned = parsed
+      .filter((it) => !(it && typeof it === "object" && (it.locked === true || typeof it.externalRef === "string")))
       .slice(0, 20)
       .map((it) => customItemSchema.safeParse(it))
       .filter((r) => r.success)
@@ -37,9 +106,9 @@ function sanitizeDeductionItemsJson(raw?: string): string | undefined {
         amount: Math.max(0, Math.round(r.data!.amount)),
       }))
       .filter((it) => it.title.length > 0 || it.amount > 0);
-    return JSON.stringify(cleaned);
+    return { json: JSON.stringify([...lockedExisting, ...manualCleaned]), overriddenRefs };
   } catch {
-    return "[]";
+    return { json: JSON.stringify(lockedExisting), overriddenRefs };
   }
 }
 
@@ -63,14 +132,21 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "این ماه قفل نهایی شده است و امکان ویرایش حقوق وجود ندارد." }, { status: 423 });
     }
   }
-  const worker = await prisma.worker.findUnique({ where: { id: d.workerId }, select: { id: true, fullName: true } });
+  const worker = await prisma.worker.findUnique({
+    where: { id: d.workerId },
+    select: { id: true, fullName: true, unit: { select: { code: true, name: true } } },
+  });
   if (!worker) return NextResponse.json({ error: "نیرو یافت نشد." }, { status: 404 });
+  if (isSupervisionUnit(worker.unit)) {
+    return NextResponse.json({ error: "ثبت حقوق و کسورات برای پرسنل واحد نظارت غیرفعال است." }, { status: 403 });
+  }
 
   const existing = await prisma.workerMonthlyPayroll.findUnique({
     where: { workerId_monthKey: { workerId: d.workerId, monthKey: d.monthKey } },
   });
 
-  const cleanItemsJson = sanitizeDeductionItemsJson(d.deductionItemsJson);
+  const cleanResult = sanitizeDeductionItemsJson(d.deductionItemsJson, existing?.deductionItemsJson, isFullAccess, user.fullName);
+  const cleanItemsJson = cleanResult?.json;
 
   const saved = await prisma.workerMonthlyPayroll.upsert({
     where: { workerId_monthKey: { workerId: d.workerId, monthKey: d.monthKey } },
@@ -104,6 +180,20 @@ export async function PATCH(req: NextRequest) {
       note: d.note ?? "",
     },
   });
+
+  if (isFullAccess && cleanResult && cleanResult.overriddenRefs.length > 0) {
+    for (const ov of cleanResult.overriddenRefs) {
+      await prisma.externalAdvanceSync.updateMany({
+        where: { externalRef: ov.externalRef },
+        data: {
+          manualOverride: true,
+          overrideBy: user.fullName,
+          overrideAt: new Date(),
+          ...(ov.deleted ? { status: "VOIDED", overrideNote: `حذف دستی توسط ${user.fullName}` } : { amount: ov.amount, overrideNote: `ویرایش دستی توسط ${user.fullName}` }),
+        },
+      });
+    }
+  }
 
   await prisma.auditLog.create({
     data: {
@@ -141,13 +231,23 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  const targetWorkers = await prisma.worker.findMany({
+    where: { id: { in: rows.map((r) => r.workerId) } },
+    select: { id: true, unit: { select: { code: true, name: true } } },
+  });
+  const supervisionWorkerIds = new Set(targetWorkers.filter((w) => isSupervisionUnit(w.unit)).map((w) => w.id));
+  const allowedRows = rows.filter((r) => !supervisionWorkerIds.has(r.workerId));
+  if (allowedRows.length === 0) {
+    return NextResponse.json({ error: "ثبت حقوق و کسورات برای پرسنل واحد نظارت مجاز نیست." }, { status: 403 });
+  }
+
   const existingRows = await prisma.workerMonthlyPayroll.findMany({ where: { monthKey } });
   const existingMap = new Map(existingRows.map((r) => [r.workerId, r]));
 
   await prisma.$transaction(async (tx) => {
-    for (const d of rows) {
+    for (const d of allowedRows) {
       const existing = existingMap.get(d.workerId);
-      const cleanItemsJson = sanitizeDeductionItemsJson(d.deductionItemsJson);
+      const cleanItemsJson = sanitizeDeductionItemsJson(d.deductionItemsJson, existing?.deductionItemsJson, isFullAccess, user.fullName)?.json;
       await tx.workerMonthlyPayroll.upsert({
         where: { workerId_monthKey: { workerId: d.workerId, monthKey } },
         update: {

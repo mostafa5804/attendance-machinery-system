@@ -614,35 +614,38 @@ body.sun-mode .seg-btn {
   .matrix-scroll { max-height: 70vh; }
 }
 
-/* ==================== PRINT CSS ==================== */
+/* ==================== PRINT CSS (Standard A4 Landscape, Zero Clipping) ==================== */
 .print-header { display: none; }
 @media print {
-  @page { size: A4 landscape; margin: 9mm; }
-  body { background: #FFFFFF !important; font-size: 9.5px; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-  .topbar, .sticky-bottom, .sub-tabs-scroll, .sub-tabs-grid, .no-print, .toast-wrap { display: none !important; }
-  .app-shell, .main-content { max-width: 100% !important; padding: 0 !important; margin: 0 !important; }
-  .print-header { display: flex !important; align-items: center; justify-content: space-between; border-bottom: 2px solid #0F2942; padding-bottom: 7px; margin-bottom: 9px; }
-  .card { border: none !important; box-shadow: none !important; padding: 0 !important; }
-  .matrix-scroll { overflow: visible !important; max-height: none !important; border: 1px solid #0F2942 !important; }
-  .matrix-table { width: 100% !important; font-size: 7.5px !important; }
-  .matrix-table th, .matrix-table td { position: static !important; padding: 2px 1px !important; border-color: #94A3B8 !important; }
+  @page { size: A4 landscape; margin: 7mm; }
+  html, body { width: 100% !important; margin: 0 !important; padding: 0 !important; background: #FFFFFF !important; font-size: 9px !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  .topbar, .sticky-bottom, .sub-tabs-scroll, .sub-tabs-grid, .no-print, .toast-wrap, aside, header, nav { display: none !important; }
+  .app-shell, .main-content, main { max-width: 100% !important; width: 100% !important; padding: 0 !important; margin: 0 !important; }
+  .print-header { display: flex !important; align-items: center; justify-content: space-between; border-bottom: 2px solid #0F2942; padding-bottom: 6px; margin-bottom: 8px; }
+  .card { border: none !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; background: #FFFFFF !important; }
+  .matrix-scroll, .table-wrap { overflow: visible !important; max-height: none !important; width: 100% !important; border: none !important; }
+  .matrix-table { width: 100% !important; max-width: 100% !important; font-size: 6.8px !important; border-collapse: collapse !important; }
+  .matrix-table thead, .official-sheet-table thead, .indiv-table thead { display: table-header-group !important; }
+  .matrix-table tr, .official-sheet-table tr, .indiv-table tr { break-inside: avoid !important; page-break-inside: avoid !important; }
+  .matrix-table th, .matrix-table td { position: static !important; padding: 2px 1px !important; min-width: 0 !important; border-color: #94A3B8 !important; }
   .matrix-table thead th { background: #E2E8F0 !important; color: #000000 !important; }
   .kpi-grid { display: none !important; }
-  .sig-row-3 { page-break-inside: avoid; }
+  .sig-row-3 { break-inside: avoid !important; page-break-inside: avoid !important; margin-top: 8px !important; }
 
+  body.printing-individual .karkard-shell-root,
   body.printing-individual .app-shell,
   body.printing-individual .topbar,
   body.printing-individual .print-header { display: none !important; }
   body.printing-individual .modal-backdrop { position: static !important; display: block !important; background: #FFFFFF !important; padding: 0 !important; }
-  body.printing-individual .modal-box { max-width: 100% !important; max-height: none !important; border: none !important; box-shadow: none !important; padding: 0 !important; overflow: visible !important; }
+  body.printing-individual .modal-box { max-width: 100% !important; width: 100% !important; max-height: none !important; border: none !important; box-shadow: none !important; padding: 0 !important; overflow: visible !important; }
   body.printing-individual .indiv-table-wrap,
-  body.printing-individual .table-wrap { max-height: none !important; overflow: visible !important; }
+  body.printing-individual .table-wrap { max-height: none !important; overflow: visible !important; width: 100% !important; }
   body.printing-individual .modal-head,
   body.printing-individual .modal-actions,
   body.printing-individual .modal-foot { display: none !important; }
-  body.printing-individual .indiv-table { font-size: 8.5px !important; }
+  body.printing-individual .indiv-table { width: 100% !important; font-size: 8px !important; }
   body.printing-individual .indiv-table th,
-  body.printing-individual .indiv-table td { padding: 2px 4px !important; }
+  body.printing-individual .indiv-table td { padding: 2px 3px !important; min-width: 0 !important; }
   body.printing-individual .batch-page { border-bottom: none !important; margin-bottom: 0 !important; }
 }
 
@@ -793,19 +796,18 @@ body.sun-mode .seg-btn {
 .draft-watermark-text {
   display: none;
   pointer-events: none;
-  font-size: 26px;
-  font-weight: 800;
-  color: rgba(220, 38, 38, 0.18);
-  letter-spacing: 1px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: rgba(185, 28, 28, 0.45);
   text-align: center;
-  padding: 4px 0;
-  border: 2px dashed rgba(220, 38, 38, 0.25);
-  border-radius: 8px;
-  margin-bottom: 8px;
+  padding: 2px 10px;
+  border: 1px dashed rgba(185, 28, 28, 0.3);
+  border-radius: 6px;
+  margin-bottom: 5px;
 }
 @media print {
   .draft-watermark-text {
-    display: block;
+    display: inline-block;
   }
 }
 .draft-badge-screen {
@@ -945,11 +947,15 @@ body.sun-mode .seg-btn {
     display: inline;
   }
   .official-sheet-table {
-    font-size: 8.5px;
+    width: 100% !important;
+    max-width: 100% !important;
+    font-size: 7.2px !important;
+    border-collapse: collapse !important;
   }
   .official-sheet-table th,
   .official-sheet-table td {
-    padding: 2px 2px;
+    padding: 2px 1.5px !important;
+    min-width: 0 !important;
   }
 }
 

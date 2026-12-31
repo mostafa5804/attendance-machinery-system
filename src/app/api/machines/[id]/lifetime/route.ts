@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
-import { resolveMachineMonthTerms } from "@/lib/domain";
+import { computeMachineryMonthBasis, resolveMachineMonthTerms } from "@/lib/domain";
 import { sanitizeMachineForRole } from "@/lib/privacy";
 import { getMonthTitleFa } from "@/lib/jalali";
 
@@ -21,7 +21,7 @@ export async function GET(
   }
   const canSeeFinancials = user.role === "MANAGER" || user.role === "SITE_SUPERVISOR";
 
-  const [logs, months, metaRows, rateHistory] = await Promise.all([
+  const [logs, months, metaRows, rateHistory, settings] = await Promise.all([
     prisma.machineLog.findMany({ where: { machineId: id } }),
     prisma.monthState.findMany({ orderBy: { monthKey: "asc" } }),
     canSeeFinancials
@@ -30,6 +30,7 @@ export async function GET(
     canSeeFinancials
       ? prisma.machineRateHistory.findMany({ where: { machineId: id } })
       : Promise.resolve([]),
+    prisma.systemSetting.findUnique({ where: { id: "default" }, select: { machineryMonthBasis: true } }),
   ]);
   const metaMap = new Map(metaRows.map((mr) => [mr.monthKey, mr]));
 
@@ -65,7 +66,26 @@ export async function GET(
     const ded = terms.deduction;
     const pay = !canSeeFinancials ? 0 : Math.max(0, Math.round((isLight ? eq : hrs) * rate - ded));
     if (hrs > 0 || active > 0 || stops > 0) {
-      rows.push({ mk: m.monthKey, title: getMonthTitleFa(m.monthKey), hrs, eq, active, stops, ded, pay, rate });
+      const mBasis = computeMachineryMonthBasis({
+        monthKey: m.monthKey,
+        category: machine.category,
+        unitRate: rate,
+        machineryMonthBasis: settings?.machineryMonthBasis,
+      });
+      rows.push({
+        mk: m.monthKey,
+        title: getMonthTitleFa(m.monthKey),
+        hrs,
+        eq,
+        active,
+        stops,
+        ded,
+        pay,
+        rate,
+        monthBasisDays: mBasis.monthBasisDays,
+        basisLabel: mBasis.basisLabel,
+        monthlyFullRate: canSeeFinancials ? mBasis.monthlyFullRate : 0,
+      });
       grand.hrs += hrs; grand.eq += eq; grand.active += active; grand.stops += stops; grand.ded += ded; grand.pay += pay;
     }
   }

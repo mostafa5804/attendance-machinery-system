@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Copy, FileText, Folder, Printer, Search, Wallet } from "lucide-react";
+import { Copy, FileSpreadsheet, FileText, Folder, Printer, Search, Wallet } from "lucide-react";
 import {
   fmtRial,
   getDaysInJalaliMonth,
@@ -12,7 +12,7 @@ import {
   toFaFixed,
   type CustomHolidayLite,
 } from "@/lib/jalali";
-import { computeMordadPayrollRow } from "@/lib/domain";
+import { computeMordadPayrollRow, isSupervisionUnit, sortWorkers, type WorkerSortMode } from "@/lib/domain";
 import { MonthlyCommentsReviewPanel } from "./AttendanceCommentsModal";
 import type { AttendanceCommentDTO, AttendanceDTO, SettingsDTO, UnitDTO, WorkerDTO, WorkerMonthlyPayrollDTO, WorkerRateHistoryDTO } from "@/lib/types";
 
@@ -61,11 +61,17 @@ export function PayrollSummaryPanel({
   const [unitFilter, setUnitFilter] = useState("all");
   const [empTypeFilter, setEmpTypeFilter] = useState("all");
   const [showZero, setShowZero] = useState(false);
+  const [sortBy, setSortBy] = useState<WorkerSortMode>("entryDate");
   const [copyBusy, setCopyBusy] = useState(false);
 
   const { jy, jm } = parseMonthKey(viewMonthKey);
   const daysInM = getDaysInJalaliMonth(jy, jm);
   const unitMap = useMemo(() => new Map(units.map((u) => [u.id, u.name])), [units]);
+  const supervisionUnitIds = useMemo(
+    () => new Set(units.filter((u) => isSupervisionUnit(u)).map((u) => u.id)),
+    [units]
+  );
+  const payrollXlsxUrl = `/api/export/official?format=mordad&monthKey=${encodeURIComponent(viewMonthKey)}&unitId=${encodeURIComponent(unitFilter)}&empType=${encodeURIComponent(empTypeFilter)}&sortBy=${encodeURIComponent(sortBy)}`;
 
   const recsByWorker = useMemo(() => {
     const m = new Map<string, AttendanceDTO[]>();
@@ -88,13 +94,16 @@ export function PayrollSummaryPanel({
     const q = search.trim().toLowerCase();
     let totPres = 0, totLeave = 0, totAbs = 0, totOt = 0, totHol = 0, totEq = 0, totGross = 0, totDed = 0, totNet = 0;
 
-    const rows = workers
-      .filter((w) => {
+    const rows = sortWorkers(
+      workers.filter((w) => {
+        if (supervisionUnitIds.has(w.unitId)) return false;
         if (unitFilter !== "all" && w.unitId !== unitFilter) return false;
         if (empTypeFilter !== "all" && w.empType !== empTypeFilter) return false;
         if (q && !`${w.fullName} ${w.code} ${w.role} ${w.nationalId} ${w.iban}`.toLowerCase().includes(q)) return false;
         return true;
-      })
+      }),
+      sortBy
+    )
       .map((w) => {
         const mr = computeMordadPayrollRow({
           worker: w,
@@ -151,7 +160,7 @@ export function PayrollSummaryPanel({
     }
 
     return { rows, totPres, totLeave, totAbs, totOt, totHol, totEq, totGross, totDed, totNet };
-  }, [workers, unitFilter, empTypeFilter, showZero, search, daysInM, recsByWorker, adjMap, workerRateHistory, viewMonthKey, settings, customHolidays, stdHours, unitMap]);
+  }, [workers, unitFilter, empTypeFilter, showZero, search, sortBy, daysInM, recsByWorker, adjMap, workerRateHistory, viewMonthKey, settings, customHolidays, stdHours, unitMap, supervisionUnitIds]);
 
   async function copyFixedDeductions() {
     if (!onRefresh || !onToast) return;
@@ -198,9 +207,12 @@ export function PayrollSummaryPanel({
                 <Copy size={13} /> {copyBusy ? "..." : "کپی بیمه از ماه قبل"}
               </button>
             )}
+            <a className="btn-secondary" href={payrollXlsxUrl} style={{ textDecoration: "none" }}>
+              <FileSpreadsheet size={14} /> خروجی اکسل حقوق (.xlsx)
+            </a>
             {onOpenOfficialMordad && (
               <button type="button" className="btn-amber" onClick={() => onOpenOfficialMordad(unitFilter)}>
-                <Printer size={14} /> فرمت رسمی حقوق مرداد ۱۴۰۵ (چاپ و اکسل)
+                <Printer size={14} /> لیست رسمی حقوق پرسنل (چاپ و اکسل)
               </button>
             )}
           </div>
@@ -273,6 +285,18 @@ export function PayrollSummaryPanel({
             <option value="نظارت">نظارت</option>
             <option value="مشاور">مشاور</option>
             <option value="کرمان">کرمان</option>
+          </select>
+          <select
+            className="field-select"
+            style={{ width: "auto", minWidth: "135px" }}
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as WorkerSortMode)}
+            title="مرتب‌سازی نفرات"
+          >
+            <option value="entryDate">مرتب‌سازی: تاریخ ورود</option>
+            <option value="lastName">مرتب‌سازی: نام خانوادگی</option>
+            <option value="firstName">مرتب‌سازی: نام</option>
+            <option value="code">مرتب‌سازی: کد پرسنلی</option>
           </select>
           <label style={{ display: "inline-flex", alignItems: "center", gap: "5px", fontSize: "11.5px", cursor: "pointer" }}>
             <input type="checkbox" checked={showZero} onChange={(e) => setShowZero(e.target.checked)} />

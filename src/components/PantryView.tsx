@@ -114,6 +114,7 @@ interface MonthlyResponse {
     dateKey: string;
     jalaliLabel: string;
     autoPresent: number;
+    rented?: number;
     supClient: number;
     guests: number;
     grandLunch: number;
@@ -121,6 +122,7 @@ interface MonthlyResponse {
   }[];
   totals: {
     autoPresent: number;
+    rented?: number;
     supClient: number;
     guests: number;
     grandLunch: number;
@@ -233,28 +235,40 @@ export function PantryView({
           const deliveredCount = workers.filter((w) => w.included && w.delivered).length;
           return { ...u, presentWorkers: workers, deliveredCount };
         });
+        const manualExtras =
+          prev.guestEntries.reduce((s, e) => s + e.count, 0) +
+          prev.clientEntries.reduce((s, e) => s + e.count, 0);
         const totalDeliv =
           units.reduce((s, u) => s + u.deliveredCount, 0) +
           prev.rentedList.filter((r) => r.included && r.delivered).length +
-          (prev.supervisionWorkers || []).filter((w) => w.included && w.delivered).length;
+          (prev.supervisionWorkers || []).filter((w) => w.included && w.delivered).length +
+          manualExtras;
         return { ...prev, units, totals: { ...prev.totals, totalDelivered: totalDeliv } };
       } else if (section === "supervision") {
         const supervisionWorkers = (prev.supervisionWorkers || []).map((w) =>
           w.workerId === targetId ? { ...w, delivered: nextDelivered } : w
         );
+        const manualExtras =
+          prev.guestEntries.reduce((s, e) => s + e.count, 0) +
+          prev.clientEntries.reduce((s, e) => s + e.count, 0);
         const totalDeliv =
           prev.units.reduce((s, u) => s + u.deliveredCount, 0) +
           prev.rentedList.filter((r) => r.included && r.delivered).length +
-          supervisionWorkers.filter((w) => w.included && w.delivered).length;
+          supervisionWorkers.filter((w) => w.included && w.delivered).length +
+          manualExtras;
         return { ...prev, supervisionWorkers, totals: { ...prev.totals, totalDelivered: totalDeliv } };
       } else {
         const rentedList = prev.rentedList.map((r) =>
           r.personKey === targetId ? { ...r, delivered: nextDelivered } : r
         );
+        const manualExtras =
+          prev.guestEntries.reduce((s, e) => s + e.count, 0) +
+          prev.clientEntries.reduce((s, e) => s + e.count, 0);
         const totalDeliv =
           prev.units.reduce((s, u) => s + u.deliveredCount, 0) +
           rentedList.filter((r) => r.included && r.delivered).length +
-          (prev.supervisionWorkers || []).filter((w) => w.included && w.delivered).length;
+          (prev.supervisionWorkers || []).filter((w) => w.included && w.delivered).length +
+          manualExtras;
         return { ...prev, rentedList, totals: { ...prev.totals, totalDelivered: totalDeliv } };
       }
     });
@@ -587,8 +601,7 @@ export function PantryView({
               </div>
               <div className="text-3xl font-black text-white leading-tight">{toFa(daily.totals.grandLunch)}</div>
               <div className="text-xs font-bold text-amber-200 mt-1">
-                تحویل‌شده: {toFa(daily.totals.totalDelivered)} از{" "}
-                {toFa(daily.totals.personnelLunch + daily.totals.rentedLunch + supLunchCount)}
+                تعداد تحویلی: {toFa(daily.totals.totalDelivered)} از {toFa(daily.totals.grandLunch)} (شامل مهمانان)
               </div>
             </div>
           </div>
@@ -1134,9 +1147,10 @@ export function PantryView({
                 <tr>
                   <th>تاریخ</th>
                   <th>پرسنل</th>
+                  <th>استیجاری</th>
                   <th>کارفرما و نظارت</th>
-                  <th>مهمان</th>
-                  <th>جمع کل</th>
+                  <th>مهمانان</th>
+                  <th>جمع کل ناهار</th>
                   <th className="text-right">توضیحات</th>
                 </tr>
               </thead>
@@ -1145,6 +1159,7 @@ export function PantryView({
                   <tr key={d.dateKey}>
                     <td>{d.jalaliLabel}</td>
                     <td>{toFa(d.autoPresent)}</td>
+                    <td>{toFa(d.rented || 0)}</td>
                     <td>{toFa(d.supClient)}</td>
                     <td>{toFa(d.guests)}</td>
                     <td>

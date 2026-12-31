@@ -13,7 +13,7 @@ import {
   toFa,
   type CustomHolidayLite,
 } from "@/lib/jalali";
-import { computeMordadPayrollRow } from "@/lib/domain";
+import { computeMordadPayrollRow, isSupervisionUnit, sortWorkers, type WorkerSortMode } from "@/lib/domain";
 import type {
   AttendanceDTO,
   SettingsDTO,
@@ -51,6 +51,7 @@ export function OfficialMehrReportModal({
   const unitName = unitIdFilter !== "all" ? units.find((u) => u.id === unitIdFilter)?.name || "" : "";
   const [includeZero, setIncludeZero] = useState(false);
   const [empTypeFilter, setEmpTypeFilter] = useState("all");
+  const [sortBy, setSortBy] = useState<WorkerSortMode>("entryDate");
 
   const recMap = useMemo(() => {
     const m = new Map<string, AttendanceDTO>();
@@ -62,8 +63,8 @@ export function OfficialMehrReportModal({
 
   const list = useMemo(
     () =>
-      workers
-        .filter((w) => {
+      sortWorkers(
+        workers.filter((w) => {
           if (unitIdFilter !== "all" && w.unitId !== unitIdFilter) return false;
           if (empTypeFilter !== "all" && w.empType !== empTypeFilter) return false;
           if (!includeZero) {
@@ -78,19 +79,20 @@ export function OfficialMehrReportModal({
             if (!active) return false;
           }
           return true;
-        })
-        .sort((a, b) => a.lastName.localeCompare(b.lastName, "fa") || a.firstName.localeCompare(b.firstName, "fa")),
-    [workers, unitIdFilter, empTypeFilter, includeZero, daysInM, recMap]
+        }),
+        sortBy
+      ),
+    [workers, unitIdFilter, empTypeFilter, includeZero, sortBy, daysInM, recMap]
   );
 
-  const xlsxUrl = `/api/export/official?format=mehr&monthKey=${encodeURIComponent(viewMonthKey)}&unitId=${encodeURIComponent(unitIdFilter)}&empType=${encodeURIComponent(empTypeFilter)}&includeZero=${includeZero}`;
+  const xlsxUrl = `/api/export/official?format=mehr&monthKey=${encodeURIComponent(viewMonthKey)}&unitId=${encodeURIComponent(unitIdFilter)}&empType=${encodeURIComponent(empTypeFilter)}&sortBy=${encodeURIComponent(sortBy)}&includeZero=${includeZero}`;
 
   return (
     <ModalBackdrop onClose={onClose} closeOnBackdrop={false}>
       <div className="modal-box modal-wide" style={{ maxWidth: "1200px" }}>
         <div className="modal-head no-print">
           <span className="modal-title">
-            گزارش رسمی حضور و غیاب (فرمت مهر ۱۴۰۵) — {getMonthTitleFa(viewMonthKey)}{unitName ? ` — ${unitName}` : ""}
+            گزارش رسمی حضور و غیاب — {getMonthTitleFa(viewMonthKey)}{unitName ? ` — ${unitName}` : ""}
           </span>
           <button type="button" className="modal-close" onClick={onClose}><X size={16} /></button>
         </div>
@@ -185,6 +187,18 @@ export function OfficialMehrReportModal({
             <option value="مشاور">مشاور</option>
             <option value="کرمان">کرمان</option>
           </select>
+          <select
+            className="field-select"
+            style={{ width: "auto", minWidth: "135px" }}
+            aria-label="مرتب‌سازی پرسنل"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as WorkerSortMode)}
+          >
+            <option value="entryDate">مرتب‌سازی: تاریخ ورود</option>
+            <option value="lastName">مرتب‌سازی: نام خانوادگی</option>
+            <option value="firstName">مرتب‌سازی: نام</option>
+            <option value="code">مرتب‌سازی: کد پرسنلی</option>
+          </select>
           <label style={{ display: "inline-flex", alignItems: "center", gap: "5px", fontSize: "11.5px", cursor: "pointer", marginLeft: "auto" }}>
             <input type="checkbox" checked={includeZero} onChange={(e) => setIncludeZero(e.target.checked)} />
             نمایش تسویه‌شده‌ها / کارکرد صفر
@@ -240,6 +254,7 @@ export function OfficialMordadPayrollModal({
   const [drafts, setDrafts] = useState<Record<string, Partial<WorkerMonthlyPayrollDTO>>>({});
   const [includeZero, setIncludeZero] = useState(false);
   const [empTypeFilter, setEmpTypeFilter] = useState("all");
+  const [sortBy, setSortBy] = useState<WorkerSortMode>("entryDate");
 
   const recsByWorker = useMemo(() => {
     const m = new Map<string, AttendanceDTO[]>();
@@ -252,10 +267,16 @@ export function OfficialMordadPayrollModal({
     return m;
   }, [attendance, viewMonthKey]);
 
+  const supervisionUnitIds = useMemo(
+    () => new Set(units.filter((u) => isSupervisionUnit(u)).map((u) => u.id)),
+    [units]
+  );
+
   const list = useMemo(
     () =>
-      workers
-        .filter((w) => {
+      sortWorkers(
+        workers.filter((w) => {
+          if (supervisionUnitIds.has(w.unitId)) return false;
           if (unitIdFilter !== "all" && w.unitId !== unitIdFilter) return false;
           if (empTypeFilter !== "all" && w.empType !== empTypeFilter) return false;
           if (!includeZero) {
@@ -269,9 +290,10 @@ export function OfficialMordadPayrollModal({
             if (!active) return false;
           }
           return true;
-        })
-        .sort((a, b) => a.lastName.localeCompare(b.lastName, "fa") || a.firstName.localeCompare(b.firstName, "fa")),
-    [workers, unitIdFilter, empTypeFilter, includeZero, recsByWorker]
+        }),
+        sortBy
+      ),
+    [workers, unitIdFilter, empTypeFilter, includeZero, sortBy, recsByWorker, supervisionUnitIds]
   );
 
   const adjMap = useMemo(() => {
@@ -359,14 +381,14 @@ export function OfficialMordadPayrollModal({
   };
 
   const unitLabel = unitIdFilter !== "all" ? units.find((u) => u.id === unitIdFilter)?.name : "";
-  const xlsxUrl = `/api/export/official?format=mordad&monthKey=${encodeURIComponent(viewMonthKey)}&unitId=${encodeURIComponent(unitIdFilter)}&empType=${encodeURIComponent(empTypeFilter)}`;
+  const xlsxUrl = `/api/export/official?format=mordad&monthKey=${encodeURIComponent(viewMonthKey)}&unitId=${encodeURIComponent(unitIdFilter)}&empType=${encodeURIComponent(empTypeFilter)}&sortBy=${encodeURIComponent(sortBy)}`;
 
   return (
     <ModalBackdrop onClose={onClose} closeOnBackdrop={false}>
       <div className="modal-box modal-wide" style={{ maxWidth: "1360px" }}>
         <div className="modal-head no-print">
           <span className="modal-title">
-            لیست حقوق پرسنل (فرمت مرداد ۱۴۰۵) — {getMonthTitleFa(viewMonthKey)}{unitLabel ? ` — ${unitLabel}` : ""}
+            لیست حقوق پرسنل — {getMonthTitleFa(viewMonthKey)}{unitLabel ? ` — ${unitLabel}` : ""}
           </span>
           <button type="button" className="modal-close" onClick={onClose}><X size={16} /></button>
         </div>
@@ -594,6 +616,18 @@ export function OfficialMordadPayrollModal({
             <option value="نظارت">نظارت</option>
             <option value="مشاور">مشاور</option>
             <option value="کرمان">کرمان</option>
+          </select>
+          <select
+            className="field-select"
+            style={{ width: "auto", minWidth: "135px" }}
+            aria-label="مرتب‌سازی پرسنل"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as WorkerSortMode)}
+          >
+            <option value="entryDate">مرتب‌سازی: تاریخ ورود</option>
+            <option value="lastName">مرتب‌سازی: نام خانوادگی</option>
+            <option value="firstName">مرتب‌سازی: نام</option>
+            <option value="code">مرتب‌سازی: کد پرسنلی</option>
           </select>
           <label style={{ display: "inline-flex", alignItems: "center", gap: "5px", fontSize: "11.5px", cursor: "pointer", marginLeft: "auto" }}>
             <input type="checkbox" checked={includeZero} onChange={(e) => setIncludeZero(e.target.checked)} />

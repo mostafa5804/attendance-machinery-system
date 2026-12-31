@@ -10,8 +10,8 @@ export async function GET() {
   });
   return NextResponse.json(
     {
-      companyName: s?.companyName || "شرکت نمونه",
-      projectName: s?.projectName || "پروژه خط انتقال گاز ۵۶ اینچ کارگاه نمونه - تبریز",
+      companyName: s?.companyName || "شرکت نمونه صنعتی",
+      projectName: s?.projectName || "پروژه اجرایی نمونه",
       logoDataUrl: s?.logoDataUrl || "",
     },
     { headers: { "Cache-Control": "no-store" } }

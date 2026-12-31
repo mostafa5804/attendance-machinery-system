@@ -3,13 +3,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { hasHrPrivileges, requireUser } from "@/lib/auth";
+import { computeNextCodeForPrefix, resolveWorkerPrefixFromConfig } from "@/lib/domain";
 
 const createSchema = z.object({
   firstName: z.string().min(1),
   lastName: z.string().min(1),
-  code: z.string().min(1),
+  code: z.string().optional(),
   role: z.string().min(1),
-  empType: z.enum(["پرسنل", "نظارت", "مشاور", "کرمان"]).default("پرسنل"),
+  empType: z.string().min(1).max(60).default("پرسنل"),
   unitId: z.string().min(1),
   phone: z.string().optional(),
   nationalId: z.string().optional(),
@@ -34,12 +35,23 @@ export async function POST(req: NextRequest) {
   const d = parsed.data;
   const fullName = `${d.firstName.trim()} ${d.lastName.trim()}`;
   const id = `w_${crypto.randomUUID()}`;
+  let finalCode = (d.code || "").trim();
+  if (!finalCode) {
+    const [existing, settings] = await Promise.all([
+      prisma.worker.findMany({ select: { code: true } }),
+      prisma.systemSetting.findUnique({ where: { id: "default" }, select: { workerCategoriesJson: true } }),
+    ]);
+    finalCode = computeNextCodeForPrefix(
+      existing.map((x) => x.code),
+      resolveWorkerPrefixFromConfig(d.empType, settings?.workerCategoriesJson)
+    );
+  }
 
   try {
     const worker = await prisma.worker.create({
       data: {
         id,
-        code: d.code.trim(),
+        code: finalCode,
         firstName: d.firstName.trim(),
         lastName: d.lastName.trim(),
         fullName,

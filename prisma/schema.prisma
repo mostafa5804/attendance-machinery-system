@@ -31,6 +31,7 @@ model Unit {
   guestsFrom         GuestAssignment[] @relation("GuestFrom")
   guestsTo           GuestAssignment[] @relation("GuestTo")
   unlockRequests     UnlockRequest[]
+  leaveRequests      LeaveRequest[]
 }
 
 model User {
@@ -81,6 +82,8 @@ model Worker {
   assignmentHistory WorkerAssignmentHistory[]
   monthlyPayrolls   WorkerMonthlyPayroll[]
   rateHistory       WorkerRateHistory[]
+  externalAdvances  ExternalAdvanceSync[]
+  leaveRequests     LeaveRequest[]
 
   @@index([unitId])
   @@index([empType])
@@ -355,8 +358,8 @@ model AlertFollowUp {
 
 model SystemSetting {
   id                 String   @id @default("default")
-  projectName        String   @default("پروژه خط انتقال گاز ۵۶ اینچ کارگاه نمونه - تبریز")
-  companyName        String   @default("شرکت نمونه")
+  projectName        String   @default("پروژه اجرایی نمونه")
+  companyName        String   @default("شرکت نمونه صنعتی")
   subdomainLabel     String   @default("attendance.example.com")
   standardShiftHours Int      @default(10)
   lockHours          Int      @default(48)
@@ -365,6 +368,16 @@ model SystemSetting {
   logoDataUrl            String   @default("")
   appIconDataUrl         String   @default("")
   maxLeaveDays       Int      @default(7)
+  monthlyLeaveQuota  Float    @default(2.5)
+  travelDaysEnabled  Boolean  @default(false)
+  travelDaysPosition String   @default("START") // START | END
+  leavePolicyMode    String   @default("FIXED") // FIXED | ROTATIONAL
+  firstHalfWorkDays  Int      @default(24)
+  firstHalfLeaveDays Float    @default(7)
+  secondHalfWorkDays Int      @default(24)
+  secondHalfLeaveDays Float   @default(6)
+  esfandNonLeapMode  String   @default("DEDUCT_WORK") // DEDUCT_WORK | DEDUCT_LEAVE
+  machineryMonthBasis String  @default("ACTUAL_DAYS") // ACTUAL_DAYS | FIXED_30
   maxAbsentDays      Int      @default(3)
   maxDailyOt         Int      @default(4)
   maxMonthlyOt       Int      @default(60)
@@ -379,8 +392,11 @@ model SystemSetting {
   defaultUnlockMinutes   Int      @default(240)
   pantryDinnerEnabled    Boolean  @default(false)
   pantryBreakfastEnabled Boolean  @default(false)
-  pantryReminderEnabled  Boolean  @default(true)
-  updatedAt              DateTime @updatedAt
+  pantryReminderEnabled          Boolean  @default(true)
+  supervisorWorkerHistoryEnabled Boolean  @default(true)
+  workerCategoriesJson           String   @default("")
+  machineCategoriesJson          String   @default("")
+  updatedAt                      DateTime @updatedAt
 }
 
 model PantryGroup {
@@ -601,4 +617,83 @@ model ImportMismatchReport {
   mismatchType      String   // SPELLING_VARIANT | UNMATCHED
   detail            String   @default("")
   createdAt         DateTime @default(now())
+}
+
+
+model ExternalAdvanceSync {
+  id                  String   @id @default(cuid())
+  externalRef         String   @unique
+  workerId            String
+  worker              Worker   @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  workerCode          String
+  monthKey            String
+  originalMonthKey    String
+  deferredToNextMonth Boolean  @default(false)
+  amount              Float
+  paidAt              String   @default("")
+  note                String   @default("")
+  status              String    @default("ACTIVE") // ACTIVE | VOIDED
+  manualOverride      Boolean   @default(false)
+  overrideBy          String    @default("")
+  overrideAt          DateTime?
+  overrideNote        String    @default("")
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([workerId, monthKey, status])
+  @@index([workerCode, monthKey])
+}
+
+model LeaveRequest {
+  id                  String   @id @default(cuid())
+  formNumber          String   @unique
+  workerId            String
+  worker              Worker   @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  unitId              String
+  unit                Unit     @relation(fields: [unitId], references: [id])
+  fromDate            String
+  toDate                       String
+  returnDate                   String   @default("")
+  requestedDays                Int      @default(1)
+  requestedTravelDays          Int      @default(0)
+  durationDays                 Float
+  excludedDaysJson    String   @default("[]")
+  leaveType           String   @default("ENTITLEMENT") // ENTITLEMENT | UNPAID | WITH_REASON
+  reason              String   @default("")
+  requestDate         String
+  hasEntitlement      Boolean  @default(true)
+  monthlyQuotaUsed    Float    @default(2.5)
+  usedBeforeDays      Float    @default(0)
+  remainingBalance    Float    @default(0)
+  substituteName      String   @default("")
+  supervisorId        String?
+  supervisorName      String   @default("")
+  supervisorDecision           String   @default("APPROVED") // APPROVED | REJECTED
+  supervisorApprovedDays       Int?
+  supervisorApprovedTravelDays Int?
+  supervisorToDate             String   @default("")
+  supervisorReturnDate         String   @default("")
+  supervisorNote      String   @default("")
+  supervisorDate      String   @default("")
+  approverId          String?
+  approverName        String   @default("")
+  approverDecision             String   @default("") // "" | APPROVED | REJECTED | CANCELLED
+  finalApprovedDays            Int?
+  finalApprovedTravelDays      Int?
+  finalFromDate                String   @default("")
+  finalToDate                  String   @default("")
+  finalReturnDate              String   @default("")
+  approverNote        String   @default("")
+  approverDate        String   @default("")
+  status              String   @default("PENDING_APPROVAL") // PENDING_APPROVAL | APPROVED | REJECTED | CANCELLED
+  appliedDateKeysJson          String   @default("[]")
+  appliedTravelDateKeysJson    String   @default("[]")
+  createdById         String
+  createdByName       String
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([status, createdAt])
+  @@index([workerId, status])
+  @@index([unitId, status])
 }

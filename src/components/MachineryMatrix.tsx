@@ -4,7 +4,8 @@ import React, { useMemo, useState } from "react";
 import { Download, Edit2, FileSpreadsheet, Grid3X3, Plus, Printer, Search, Trash2, Truck, Wrench } from "lucide-react";
 import {
   fmtRial,
-  getDaysInJalaliMonth,
+  getJalaliMonthDays,
+  getMachineryMonthBasisDays,
   getMonthTitleFa,
   isHolidayOrFriday,
   pad2,
@@ -13,7 +14,13 @@ import {
   toFaFixed,
   type CustomHolidayLite,
 } from "@/lib/jalali";
-import { resolveMachineMonthTerms } from "@/lib/domain";
+import {
+  computeMachineryMonthBasis,
+  getMachineGroupKey,
+  getMachineGroupLabel,
+  resolveMachineMonthTerms,
+  sortMachinesByEntryDate,
+} from "@/lib/domain";
 import type { MachineDTO, MachineLogDTO, MachineMonthlyMetaDTO, MachineRateHistoryDTO, SettingsDTO, UnitDTO } from "@/lib/types";
 
 interface Props {
@@ -31,6 +38,7 @@ interface Props {
   customHolidays: CustomHolidayLite[];
   settings?: SettingsDTO;
   hideUnitFilter?: boolean;
+  hideExports?: boolean;
   onAddMachine: (cat: "LIGHT" | "HEAVY") => void;
   onEditMachine: (m: MachineDTO) => void;
   onEditCell?: (machine: MachineDTO, jDay: number, existing?: MachineLogDTO) => void;
@@ -55,6 +63,7 @@ export function MachineryMatrix({
   customHolidays,
   settings,
   hideUnitFilter,
+  hideExports,
   onAddMachine,
   onEditMachine,
   onEditCell,
@@ -73,7 +82,14 @@ export function MachineryMatrix({
   const isLight = cat === "LIGHT";
   const basis = isLight ? 12 : 9;
   const { jy, jm } = parseMonthKey(viewMonthKey);
-  const daysInM = getDaysInJalaliMonth(jy, jm);
+  const daysInM = getJalaliMonthDays(jy, jm);
+  const monthBasisDays = getMachineryMonthBasisDays(jy, jm, settings?.machineryMonthBasis);
+  const basisSummary = computeMachineryMonthBasis({
+    monthKey: viewMonthKey,
+    category: cat,
+    unitRate: 0,
+    machineryMonthBasis: settings?.machineryMonthBasis,
+  });
 
   const logMap = useMemo(() => {
     const m = new Map<string, MachineLogDTO>();
@@ -104,8 +120,8 @@ export function MachineryMatrix({
     const dayTotals = new Array<number>(32).fill(0);
     let gH = 0, gA = 0, gEq = 0, gDed = 0, gPay = 0;
 
-    const rows = machines
-      .filter((m) => {
+    const sortedMachines = sortMachinesByEntryDate(
+      machines.filter((m) => {
         if (m.category !== cat) return false;
         if (ownership !== "all" && m.ownershipType !== ownership) return false;
         if (unitFilter !== "all" && m.unitId !== unitFilter) return false;
@@ -113,7 +129,14 @@ export function MachineryMatrix({
         if (q && !`${m.code} ${m.type} ${m.ownerName} ${m.operatorName}`.toLowerCase().includes(q)) return false;
         return true;
       })
+    );
+    const groupCounters = new Map<string, number>();
+    const rows = sortedMachines
       .map((m) => {
+        const gk = getMachineGroupKey(m.category, m.ownershipType);
+        const groupIdx = (groupCounters.get(gk) || 0) + 1;
+        groupCounters.set(gk, groupIdx);
+        const groupLabel = getMachineGroupLabel(m.category, m.ownershipType);
         const cells: { status: string; hours: number }[] = [];
         let sH = 0, aD = 0, hasLog = false;
         for (let d = 1; d <= 31; d++) {
@@ -134,7 +157,7 @@ export function MachineryMatrix({
         const unitRate = terms.unitRate;
         const ded = terms.deduction;
         const payable = isLight ? Math.round(eqDays * unitRate - ded) : Math.round(sH * unitRate - ded);
-        return { machine: m, cells, sH, aD, eqDays, unitRate, ded, note: terms.note, payable, hasLog };
+        return { machine: m, groupIdx, groupLabel, cells, sH, aD, eqDays, unitRate, ded, note: terms.note, payable, hasLog };
       })
       .filter((r) => {
         if (!showZero) {
@@ -194,26 +217,29 @@ export function MachineryMatrix({
             — {getMonthTitleFa(viewMonthKey)}
             {isHr && <span className="badge info">فقط‌خواندنی</span>}
           </div>
-          <div style={{ display: "flex", gap: "5px", flexWrap: "wrap" }}>
-            {!isHr && (
-              <button type="button" className="btn-secondary" onClick={() => onAddMachine(cat)}>
-                <Plus size={14} /> افزودن دستگاه
+          {!hideExports && (
+            <div style={{ display: "flex", gap: "5px", flexWrap: "wrap" }}>
+              {!isHr && (
+                <button type="button" className="btn-secondary" onClick={() => onAddMachine(cat)}>
+                  <Plus size={14} /> افزودن دستگاه
+                </button>
+              )}
+              <button type="button" className="btn-secondary" onClick={() => window.print()}>
+                <Printer size={14} /> چاپ روکش
               </button>
-            )}
-            <button type="button" className="btn-secondary" onClick={() => window.print()}>
-              <Printer size={14} /> چاپ روکش
-            </button>
-            <a className="btn-secondary" href={exportUrl("xlsx")} style={{ textDecoration: "none" }}>
-              <FileSpreadsheet size={14} /> Excel
-            </a>
-            <a className="btn-primary" href={exportUrl("csv")} style={{ textDecoration: "none" }}>
-              <Download size={14} /> CSV روکش
-            </a>
-          </div>
+              <a className="btn-secondary" href={exportUrl("xlsx")} style={{ textDecoration: "none" }}>
+                <FileSpreadsheet size={14} /> Excel
+              </a>
+              <a className="btn-primary" href={exportUrl("csv")} style={{ textDecoration: "none" }}>
+                <Download size={14} /> CSV روکش
+              </a>
+            </div>
+          )}
         </div>
 
         <div style={{ fontSize: "10.5px", color: "var(--text-sec)" }}>
-          بازه زمانی: {toFa(jy)}/{toFa(pad2(jm))}/۰۱ الی {toFa(jy)}/{toFa(pad2(jm))}/{toFa(daysInM)} | مبنای محاسبه:{" "}
+          بازه زمانی: {toFa(jy)}/{toFa(pad2(jm))}/۰۱ الی {toFa(jy)}/{toFa(pad2(jm))}/{toFa(daysInM)} | مبنای ماه:{" "}
+          <strong>{basisSummary.basisLabel} ({toFa(monthBasisDays)} روز)</strong> | مبنای محاسبه:{" "}
           <strong>
             {isLight
               ? "مبلغ قابل پرداخت = (جمع کارکرد روز ۱۲ ساعته × مبلغ واحد روزانه) − کسورات"
@@ -398,7 +424,9 @@ export function MachineryMatrix({
           <tbody>
             {data.rows.map((r, ri) => (
               <tr key={r.machine.id}>
-                <td className="col-sticky-idx">{toFa(ri + 1)}</td>
+                <td className="col-sticky-idx" title={`${r.groupLabel} — ردیف ${toFa(r.groupIdx)} (ورود: ${r.machine.startDate || "—"})`}>
+                  {toFa(ri + 1)}
+                </td>
                 <td className="col-sticky-mcode">{r.machine.ownerName || r.machine.operatorName || "-"}</td>
                 <td className="col-sticky-mtype">
                   <div style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{r.machine.type}</div>

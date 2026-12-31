@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import * as XLSX from "xlsx";
 import { prisma } from "@/lib/prisma";
 import { hasHrPrivileges, requireUser } from "@/lib/auth";
-import { computeMordadPayrollRow } from "@/lib/domain";
+import { computeMordadPayrollRow, isSupervisionUnit, sortWorkers, type WorkerSortMode } from "@/lib/domain";
 import {
   JALALI_MONTHS,
   WEEKDAY_FA,
@@ -27,6 +27,8 @@ export async function GET(req: NextRequest) {
   const monthKey = req.nextUrl.searchParams.get("monthKey") || "1405-07";
   const requestedUnitId = req.nextUrl.searchParams.get("unitId") || "all";
   const requestedEmpType = req.nextUrl.searchParams.get("empType") || "all";
+  const rawSort = req.nextUrl.searchParams.get("sortBy") || "entryDate";
+  const sortBy: WorkerSortMode = (["entryDate", "lastName", "firstName", "code"].includes(rawSort) ? rawSort : "entryDate") as WorkerSortMode;
   const includeZero = req.nextUrl.searchParams.get("includeZero") === "true";
 
   const { user, error } = await requireUser(["SUPERVISOR", "SITE_SUPERVISOR", "ADMIN_HR", "MANAGER"]);
@@ -60,8 +62,8 @@ export async function GET(req: NextRequest) {
   ]);
 
   const settings = {
-    projectName: settingsRow?.projectName || "پروژه خط انتقال گاز ۵۶ اینچ کارگاه نمونه - تبریز",
-    companyName: settingsRow?.companyName || "شرکت نمونه",
+    projectName: settingsRow?.projectName || "پروژه اجرایی نمونه",
+    companyName: settingsRow?.companyName || "شرکت نمونه صنعتی",
     standardShiftHours: settingsRow?.standardShiftHours ?? 10,
     sigPreparer: settingsRow?.sigPreparer || "تهیه کننده",
     sigReviewer: settingsRow?.sigReviewer || "تایید کننده",
@@ -72,6 +74,7 @@ export async function GET(req: NextRequest) {
   };
 
   const unitMap = new Map(units.map((u) => [u.id, u.name]));
+  const supervisionUnitIds = new Set(units.filter((u) => isSupervisionUnit(u)).map((u) => u.id));
   const activeRecordWorkerIds = new Set<string>();
   for (const r of records) {
     if (
@@ -82,21 +85,25 @@ export async function GET(req: NextRequest) {
       activeRecordWorkerIds.add(r.workerId);
     }
   }
-  const workers = workersRaw.filter((w) => {
-    if (effectiveUnitId !== "all" && w.unitId !== effectiveUnitId) return false;
-    if (requestedEmpType !== "all" && w.empType !== requestedEmpType) return false;
-    if (!includeZero) {
-      const hasActivity = activeRecordWorkerIds.has(w.id);
-      if (!hasActivity) return false;
-      if (w.status === "inactive" && !hasActivity) return false;
-    }
-    return true;
-  });
+  const workers = sortWorkers(
+    workersRaw.filter((w) => {
+      if (format === "mordad" && supervisionUnitIds.has(w.unitId)) return false;
+      if (effectiveUnitId !== "all" && w.unitId !== effectiveUnitId) return false;
+      if (requestedEmpType !== "all" && w.empType !== requestedEmpType) return false;
+      if (!includeZero) {
+        const hasActivity = activeRecordWorkerIds.has(w.id);
+        if (!hasActivity) return false;
+        if (w.status === "inactive" && !hasActivity) return false;
+      }
+      return true;
+    }),
+    sortBy
+  );
 
   const wb = XLSX.utils.book_new();
 
   if (format === "mehr") {
-    // EXACT FORMAT: لیست حضور غیاب پرسنل کارگاه نمونه مهر 1405.xlsx
+    // EXACT FORMAT: لیست حضور غیاب پرسنل کارگاه مرکزی مهر 1405.xlsx
     const unitSuffix = effectiveUnitId !== "all" ? ` — ${unitMap.get(effectiveUnitId) || ""}` : "";
     const recMap = new Map(records.map((r) => [`${r.workerId}__${r.jDay}`, r]));
 

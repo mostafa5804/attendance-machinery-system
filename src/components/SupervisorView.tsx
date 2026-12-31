@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   Bell,
+  CalendarDays,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -37,15 +38,16 @@ import {
   isHolidayOrFriday,
   toFa,
 } from "@/lib/jalali";
-import { getLockInfo, getPendingTransfersCount } from "@/lib/domain";
+import { getLockInfo, getPendingTransfersCount, isSupervisionUnit, sortWorkers, type WorkerSortMode } from "@/lib/domain";
 import type { BootstrapResponse, CrewBundleDTO, MachineDTO, WorkerDTO } from "@/lib/types";
 import { AlertsPanel } from "./AlertsPanel";
 import { TransfersPanel } from "./TransfersPanel";
 import { PersonnelMatrix } from "./PersonnelMatrix";
 import { MachineryMatrix } from "./MachineryMatrix";
 import { UnlockRequestsPanel } from "./UnlockRequestsPanel";
+import { LeaveRequestsPanel } from "./LeaveRequestsPanel";
 
-export type SupervisorTab = "home" | "attendance" | "machinery" | "myMonthly" | "unlocks" | "transfers" | "alerts";
+export type SupervisorTab = "home" | "attendance" | "machinery" | "myMonthly" | "leaves" | "unlocks" | "transfers" | "alerts";
 
 function CountdownBadge({ expiresAtMs }: { expiresAtMs: number }) {
   const [now, setNow] = useState(() => Date.now());
@@ -292,6 +294,14 @@ export function SupervisorView({
   const [selectedUnitId, setSelectedUnitId] = useState(initialUnitId);
   const isAllUnits = isManagerPreview && selectedUnitId === "all";
   const unitNameMap = useMemo(() => new Map(data.units.map((u) => [u.id, u.name])), [data.units]);
+  const supervisionUnitIds = useMemo(
+    () => new Set(data.units.filter((u) => isSupervisionUnit(u)).map((u) => u.id)),
+    [data.units]
+  );
+  const canViewWorkerHistory =
+    data.user.role === "MANAGER" ||
+    data.user.role === "SITE_SUPERVISOR" ||
+    data.settings.supervisorWorkerHistoryEnabled !== false;
   const [selectedDateKey, setSelectedDateKey] = useState(data.liveDays[0]?.key || "");
   const [internalTab, setInternalTab] = useState<SupervisorTab>("attendance");
   const tab = activeTab ?? internalTab;
@@ -305,7 +315,7 @@ export function SupervisorView({
   const [machStatusFilter, setMachStatusFilter] = useState<"all" | "active" | "standby" | "breakdown">("all");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
-  const [sort, setSort] = useState("default");
+  const [sort, setSort] = useState<WorkerSortMode>("entryDate");
   const [attViewMode, setAttViewMode] = useState<"compact" | "full">("compact");
   const [machViewMode, setMachViewMode] = useState<"compact" | "full">("compact");
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
@@ -535,13 +545,7 @@ export function SupervisorView({
       if (q && !`${w.fullName} ${w.code} ${w.role}`.toLowerCase().includes(q)) return false;
       return true;
     });
-    if (sort === "abs_first") {
-      const ord: Record<string, number> = { absent: 0, leave: 1, mission: 2, present: 3 };
-      list.sort((a, b) => (ord[attMap.get(a.id)?.status || "present"] ?? 9) - (ord[attMap.get(b.id)?.status || "present"] ?? 9));
-    } else if (sort === "ot_desc") {
-      list.sort((a, b) => (attMap.get(b.id)?.overtime || 0) - (attMap.get(a.id)?.overtime || 0));
-    }
-    return list;
+    return sortWorkers(list, sort);
   }, [activeWorkersForDay, attMap, filter, search, sort]);
 
   const selectedCount = Object.values(selectedIds).filter(Boolean).length;
@@ -768,8 +772,24 @@ export function SupervisorView({
             ))}
           </select>
         ) : (
-          <div style={{ fontWeight: 700, fontSize: "13.5px", color: "var(--text)" }}>
-            {unit?.name || "واحد من"} — سرپرست: {unit?.supervisorName}
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <div style={{ fontWeight: 700, fontSize: "13.5px", color: "var(--text)" }}>
+              {unit?.name || "واحد من"} — سرپرست: {unit?.supervisorName}
+            </div>
+            <button
+              type="button"
+              className={tab === "leaves" ? "btn-primary" : "btn-amber"}
+              style={{ padding: "5px 11px", fontSize: "11.5px", fontWeight: 800, display: "inline-flex", alignItems: "center", gap: "5px", borderRadius: "10px" }}
+              onClick={() => setTab(tab === "leaves" ? "home" : "leaves")}
+            >
+              <CalendarDays size={13} />
+              درخواست مرخصی
+              {(data.pendingLeaveCount || 0) > 0 && (
+                <span style={{ background: "#0f172a", color: "#fff", borderRadius: "999px", padding: "0 5px", fontSize: "10px" }}>
+                  {toFa(data.pendingLeaveCount || 0)}
+                </span>
+              )}
+            </button>
           </div>
         )}
         <div className="row-flex" style={{ marginTop: "6px", fontSize: "11px", color: "var(--text-sec)" }}>
@@ -920,6 +940,9 @@ export function SupervisorView({
         <button type="button" className={`sub-tab ${tab === "myMonthly" ? "active" : ""}`} onClick={() => setTab("myMonthly")}>
           <Grid3X3 size={13} /> کارکرد ماهانه واحد
         </button>
+        <button type="button" className={`sub-tab ${tab === "leaves" ? "active" : ""}`} onClick={() => setTab("leaves")}>
+          <CalendarDays size={13} /> درخواست مرخصی
+        </button>
         <button type="button" className={`sub-tab ${tab === "unlocks" ? "active" : ""}`} onClick={() => setTab("unlocks")}>
           <Unlock size={13} /> درخواست بازگشایی ({toFa(pendingReqs)})
         </button>
@@ -1018,20 +1041,34 @@ export function SupervisorView({
               </div>
             </div>
 
-            <div className="search-wrap">
-              <span className="search-ico"><Search size={14} /></span>
-              <input
-                type="text"
-                className="search-input"
-                placeholder="جستجو نام، کد یا سمت..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-              {search && (
-                <button type="button" className="search-clear" onClick={() => setSearch("")}>
-                  <X size={13} />
-                </button>
-              )}
+            <div className="row-flex" style={{ gap: "6px" }}>
+              <div className="search-wrap" style={{ flex: 1 }}>
+                <span className="search-ico"><Search size={14} /></span>
+                <input
+                  type="text"
+                  className="search-input"
+                  placeholder="جستجو نام، کد یا سمت..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+                {search && (
+                  <button type="button" className="search-clear" onClick={() => setSearch("")}>
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+              <select
+                className="field-select"
+                style={{ width: "auto", minWidth: "120px" }}
+                value={sort}
+                onChange={(e) => setSort(e.target.value as WorkerSortMode)}
+                title="مرتب‌سازی نفرات"
+              >
+                <option value="entryDate">تاریخ ورود</option>
+                <option value="lastName">نام خانوادگی</option>
+                <option value="firstName">نام</option>
+                <option value="code">کد پرسنلی</option>
+              </select>
             </div>
           </section>
 
@@ -1052,9 +1089,20 @@ export function SupervisorView({
                           </span>
                         )}
                       </div>
-                      <div className="c-row-sub">
-                        {w.role}
-                        {isAllUnits ? ` · ${unitNameMap.get(w.unitId) || ""}` : ""}
+                      <div className="c-row-sub" style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                        <span>
+                          {w.role}
+                          {isAllUnits ? ` · ${unitNameMap.get(w.unitId) || ""}` : ""}
+                        </span>
+                        {canViewWorkerHistory && onOpenWorkerLifetime && !supervisionUnitIds.has(w.unitId) && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenWorkerLifetime(w.id)}
+                            className="px-2 py-0.5 rounded-lg bg-sky-100 dark:bg-sky-900/50 text-sky-800 dark:text-sky-200 border border-sky-300 dark:border-sky-700 text-[10.5px] font-bold cursor-pointer"
+                          >
+                            تاریخچه کل ماه‌ها
+                          </button>
+                        )}
                       </div>
                     </div>
                     <div className="c-row-controls">
@@ -1250,9 +1298,23 @@ export function SupervisorView({
                         +۲
                       </button>
                     </div>
-                    <button type="button" className="micro-btn" onClick={() => onOpenWorkerReport(w)}>
-                      <FileText size={11} /> کارت تکی
-                    </button>
+                    <div style={{ display: "flex", gap: "5px", flexWrap: "wrap" }}>
+                      {isManagerPreview && (
+                        <button type="button" className="micro-btn" onClick={() => onOpenWorkerReport(w)}>
+                          <FileText size={11} /> کارت تکی
+                        </button>
+                      )}
+                      {canViewWorkerHistory && onOpenWorkerLifetime && !supervisionUnitIds.has(w.unitId) && (
+                        <button
+                          type="button"
+                          className="micro-btn"
+                          style={{ background: "#e0f2fe", color: "#0369a1", borderColor: "#7dd3fc" }}
+                          onClick={() => onOpenWorkerLifetime(w.id)}
+                        >
+                          تاریخچه کل ماه‌ها
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {r.note && !noteOpen && (
@@ -1698,9 +1760,11 @@ export function SupervisorView({
                           </button>
                         ))}
                       </div>
-                      <button type="button" className="micro-btn" onClick={() => onOpenMachineReport(m)}>
-                        <Printer size={11} /> فرم تکی
-                      </button>
+                      {isManagerPreview && (
+                        <button type="button" className="micro-btn" onClick={() => onOpenMachineReport(m)}>
+                          <Printer size={11} /> فرم تکی
+                        </button>
+                      )}
                     </div>
 
                     <div className="stop-grid">
@@ -1808,16 +1872,17 @@ export function SupervisorView({
             monthLocked={viewMonthLocked}
             isHr={true}
             hideUnitFilter={!isAllUnits}
+            hideExports={!isManagerPreview}
             customHolidays={data.customHolidays}
             settings={data.settings}
-            onOpenOfficialMehr={(uid) => onOpenOfficialMehr(isAllUnits ? uid : unit.id)}
+            onOpenOfficialMehr={isManagerPreview ? (uid) => onOpenOfficialMehr(isAllUnits ? uid : unit.id) : undefined}
             attendanceComments={data.attendanceComments}
             onOpenCellComments={onOpenCellComments}
             onOpenWorkerReport={(wid) => {
               const w = data.workers.find((x) => x.id === wid);
               if (w) onOpenWorkerReport(w);
             }}
-            onOpenWorkerLifetime={(wid) => onOpenWorkerLifetime?.(wid)}
+            onOpenWorkerLifetime={canViewWorkerHistory ? (wid) => onOpenWorkerLifetime?.(wid) : undefined}
           />
           {(isAllUnits ? data.machines.length > 0 : data.machines.some((m) => m.unitId === unit.id)) && (
             <MachineryMatrix
@@ -1832,6 +1897,7 @@ export function SupervisorView({
               isHr={true}
               hideFinancials={isSupervisor}
               hideUnitFilter={!isAllUnits}
+              hideExports={!isManagerPreview}
               customHolidays={data.customHolidays}
               settings={data.settings}
               onAddMachine={() => {}}
@@ -1844,6 +1910,16 @@ export function SupervisorView({
             />
           )}
         </div>
+      )}
+
+      {/* TAB: LEAVE REQUESTS (FM06) */}
+      {tab === "leaves" && (
+        <LeaveRequestsPanel
+          data={data}
+          mode="supervisor"
+          onRefresh={onRefresh}
+          onToast={onToast}
+        />
       )}
 
       {/* TAB: UNLOCK REQUESTS */}

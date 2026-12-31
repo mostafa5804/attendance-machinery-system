@@ -17,6 +17,16 @@ const patchSchema = z.object({
   appIconDataUrl: z.string().max(1_200_000).optional(),
   appIcon192DataUrl: z.string().max(600_000).optional(),
   maxLeaveDays: z.number().min(1).max(60).optional(),
+  monthlyLeaveQuota: z.number().min(0.5).max(31).optional(),
+  travelDaysEnabled: z.boolean().optional(),
+  travelDaysPosition: z.enum(["START", "END"]).optional(),
+  leavePolicyMode: z.enum(["FIXED", "ROTATIONAL"]).optional(),
+  firstHalfWorkDays: z.number().int().min(1).max(31).optional(),
+  firstHalfLeaveDays: z.number().min(0).max(31).optional(),
+  secondHalfWorkDays: z.number().int().min(1).max(30).optional(),
+  secondHalfLeaveDays: z.number().min(0).max(30).optional(),
+  esfandNonLeapMode: z.enum(["DEDUCT_WORK", "DEDUCT_LEAVE"]).optional(),
+  machineryMonthBasis: z.enum(["ACTUAL_DAYS", "FIXED_30"]).optional(),
   maxAbsentDays: z.number().min(1).max(60).optional(),
   maxDailyOt: z.number().min(1).max(16).optional(),
   maxMonthlyOt: z.number().min(1).max(300).optional(),
@@ -32,6 +42,9 @@ const patchSchema = z.object({
   pantryDinnerEnabled: z.boolean().optional(),
   pantryBreakfastEnabled: z.boolean().optional(),
   pantryReminderEnabled: z.boolean().optional(),
+  supervisorWorkerHistoryEnabled: z.boolean().optional(),
+  workerCategoriesJson: z.string().max(10_000).optional(),
+  machineCategoriesJson: z.string().max(10_000).optional(),
 });
 
 function writeCustomPngIcon(dim: "192" | "512", dataUrl: string) {

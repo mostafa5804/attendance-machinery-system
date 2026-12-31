@@ -131,7 +131,7 @@ export function KarkardShell({
   };
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row">
+    <div className="karkard-shell-root min-h-screen flex flex-col lg:flex-row">
       {/* Desktop Deep Petrol RTL Sidebar (matches Anbar Nasr AppShell) */}
       <aside className="hidden lg:flex lg:flex-col lg:w-72 bg-[#0a1628] text-slate-100 shrink-0 shadow-2xl relative overflow-hidden no-print">
         <div className="pointer-events-none absolute inset-0 bg-industrial-grid" />
@@ -148,10 +148,10 @@ export function KarkardShell({
           </div>
           <div className="min-w-0">
             <div className="font-extrabold text-sm text-white truncate">
-              {companyName || "شرکت نمونه"}
+              {companyName || "شرکت نمونه صنعتی"}
             </div>
             <div className="text-[11px] text-amber-300/90 leading-snug mt-0.5 line-clamp-2 font-medium">
-              {projectName || "پروژه خط انتقال گاز ۵۶ اینچ کارگاه نمونه"}
+              {projectName || "پروژه اجرایی نمونه"}
             </div>
           </div>
         </div>
@@ -261,7 +261,7 @@ export function KarkardShell({
           </div>
 
           <a
-            href="https://anbar.example.com"
+            href="https://warehouse.example.com"
             target="_blank"
             rel="noopener noreferrer"
             className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-white/10 text-[10.5px] text-amber-300/90 hover:bg-white/10 transition"

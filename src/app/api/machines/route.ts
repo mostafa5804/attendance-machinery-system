@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
+import { computeNextCodeForPrefix, resolveMachinePrefixFromConfig } from "@/lib/domain";
 import { sanitizeMachineForRole } from "@/lib/privacy";
 
 const createSchema = z.object({
@@ -10,7 +11,7 @@ const createSchema = z.object({
   ownershipType: z.enum(["RENTED", "COMPANY"]).default("RENTED"),
   isKeyHandover: z.boolean().optional(),
   type: z.string().min(1),
-  code: z.string().min(1),
+  code: z.string().optional(),
   ownerName: z.string().optional(),
   operatorName: z.string().optional(),
   unitId: z.string().min(1),
@@ -39,16 +40,28 @@ export async function POST(req: NextRequest) {
   }
   const canFinancial = user.role === "MANAGER" || user.role === "SITE_SUPERVISOR";
 
+  let finalCode = (d.code || "").trim();
+  if (!finalCode) {
+    const [existing, settings] = await Promise.all([
+      prisma.machine.findMany({ select: { code: true } }),
+      prisma.systemSetting.findUnique({ where: { id: "default" }, select: { machineCategoriesJson: true } }),
+    ]);
+    finalCode = computeNextCodeForPrefix(
+      existing.map((x) => x.code),
+      resolveMachinePrefixFromConfig(d.category, d.ownershipType, settings?.machineCategoriesJson)
+    );
+  }
+
   try {
     const machine = await prisma.machine.create({
       data: {
         id: `m_${crypto.randomUUID()}`,
-        code: d.code.trim(),
+        code: finalCode,
         type: d.type.trim(),
         category: d.category,
         ownershipType: d.ownershipType,
         isKeyHandover: d.ownershipType === "RENTED" ? Boolean(d.isKeyHandover) : false,
-        ownerName: d.ownerName?.trim() || (d.ownershipType === "COMPANY" ? "شرکت نمونه" : "-"),
+        ownerName: d.ownerName?.trim() || (d.ownershipType === "COMPANY" ? "شرکت نمونه صنعتی" : "-"),
         operatorName: d.operatorName?.trim() || d.ownerName?.trim() || "—",
         unitId: d.unitId,
         unitRate: canFinancial ? Math.round(d.unitRate) : 0,

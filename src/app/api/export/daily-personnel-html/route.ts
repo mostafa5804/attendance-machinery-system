@@ -120,8 +120,8 @@ export async function GET(req: NextRequest) {
   const manualFood = pantryManual.reduce((s, m) => s + m.lunchCount, 0);
   const totalFood = totPresent + manualFood;
 
-  const companyName = settings?.companyName || "شرکت نمونه";
-  const projectName = settings?.projectName || "پروژه خط انتقال گاز ۵۶ اینچ کارگاه نمونه - تبریز";
+  const companyName = settings?.companyName || "شرکت نمونه صنعتی";
+  const projectName = settings?.projectName || "پروژه اجرایی نمونه";
   const fontCss = getVazirmatnFontCss();
 
   const html = `<!DOCTYPE html>

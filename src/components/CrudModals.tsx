@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { AlertTriangle, ClipboardCheck, Copy, KeyRound, Lock, Plus, Search, Trash2, Truck, UserPlus, Users, Wallet, X } from "lucide-react";
-import { computeMordadPayrollRow, computePreCloseChecks, parseCustomDeductionItems } from "@/lib/domain";
+import { computeMordadPayrollRow, computePreCloseChecks, parseCustomDeductionItems, parseWorkerCategories } from "@/lib/domain";
 import { fmtRial, getDaysInJalaliMonth, getMonthTitleFa, parseMonthKey, toFa, todayJalaliStr, type CustomHolidayLite } from "@/lib/jalali";
 import { ModalBackdrop } from "./ModalBackdrop";
 import { JalaliDatePicker } from "./JalaliDatePicker";
@@ -127,6 +127,7 @@ export function WorkerFormModal({
   worker,
   units,
   users,
+  workerCategoriesJson,
   onClose,
   onSaved,
   onToast,
@@ -134,10 +135,12 @@ export function WorkerFormModal({
   worker: WorkerDTO | null;
   units: UnitDTO[];
   users?: UserLiteDTO[];
+  workerCategoriesJson?: string;
   onClose: () => void;
   onSaved: () => Promise<void>;
   onToast: (msg: string, kind?: "ok" | "warn") => void;
 }) {
+  const dynamicCategories = React.useMemo(() => parseWorkerCategories(workerCategoriesJson), [workerCategoriesJson]);
   const linkedUser = worker
     ? (users || []).find((u) => u.workerId === worker.id) || null
     : null;
@@ -167,6 +170,20 @@ export function WorkerFormModal({
   const [newEffAmount, setNewEffAmount] = useState("");
   const [newEffReason, setNewEffReason] = useState("افزایش حقوق سال جدید");
   const [rateBusy, setRateBusy] = useState(false);
+
+  React.useEffect(() => {
+    if (worker) return;
+    let active = true;
+    fetch(`/api/codes/next?kind=worker&empType=${encodeURIComponent(empType)}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && d?.nextCode) setCode(d.nextCode);
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, [worker, empType]);
 
   React.useEffect(() => {
     if (!worker) return;
@@ -325,12 +342,16 @@ export function WorkerFormModal({
           <div><label className="field-label">نام *</label><input className="field-input" value={firstName} onChange={(e) => setFirstName(e.target.value)} /></div>
           <div><label className="field-label">نام خانوادگی *</label><input className="field-input" value={lastName} onChange={(e) => setLastName(e.target.value)} /></div>
           <div><label className="field-label">کد پرسنلی *</label><input className="field-input" value={code} onChange={(e) => setCode(e.target.value)} /></div>
-          <div><label className="field-label">نوع انسانی *</label>
+          <div><label className="field-label">نوع انسانی / دسته‌بندی *</label>
             <select className="field-select" value={empType} onChange={(e) => setEmpType(e.target.value)}>
-              <option value="پرسنل">پرسنل</option>
-              <option value="نظارت">نظارت</option>
-              <option value="مشاور">مشاور</option>
-              <option value="کرمان">کرمان</option>
+              {dynamicCategories.map((c) => (
+                <option key={c.name} value={c.name}>
+                  {c.name} ({c.prefix})
+                </option>
+              ))}
+              {!dynamicCategories.some((c) => c.name === empType) && (
+                <option value={empType}>{empType}</option>
+              )}
             </select>
           </div>
           <div><label className="field-label">سمت *</label><input className="field-input" value={role} onChange={(e) => setRole(e.target.value)} /></div>
@@ -565,6 +586,23 @@ export function MachineFormModal({
   const [newEffAmount, setNewEffAmount] = useState("");
   const [newEffReason, setNewEffReason] = useState("تعدیل نرخ سال جدید");
   const [rateBusy, setRateBusy] = useState(false);
+
+  React.useEffect(() => {
+    if (machine) return;
+    let active = true;
+    fetch(
+      `/api/codes/next?kind=machine&category=${encodeURIComponent(category)}&ownershipType=${encodeURIComponent(ownershipType)}`,
+      { cache: "no-store" }
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && d?.nextCode) setCode(d.nextCode);
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, [machine, category, ownershipType]);
 
   React.useEffect(() => {
     if (!machine || hideFinancials) return;
@@ -1788,6 +1826,7 @@ export function EditAttendanceCellModal({
   onSaved,
   onToast,
 }: {
+  userRole?: string;
   worker: WorkerDTO;
   monthKey: string;
   jDay: number;
@@ -2324,6 +2363,7 @@ export function ExitMachineModal({
 }
 
 export function WorkerDeductionsModal({
+  userRole,
   worker,
   monthKey,
   attendance,
@@ -2335,6 +2375,7 @@ export function WorkerDeductionsModal({
   onSaved,
   onToast,
 }: {
+  userRole?: string;
   worker: WorkerDTO;
   monthKey: string;
   attendance: AttendanceDTO[];
@@ -2388,7 +2429,14 @@ export function WorkerDeductionsModal({
     setBusy(true);
     try {
       const cleanedItems = items
-        .map((it) => ({ title: it.title.trim(), amount: Math.max(0, Math.round(Number(it.amount) || 0)) }))
+        .map((it) => ({
+          title: it.title.trim(),
+          amount: Math.max(0, Math.round(Number(it.amount) || 0)),
+          ...(it.locked ? { locked: true } : {}),
+          ...(it.externalRef ? { externalRef: it.externalRef } : {}),
+          ...(it.source ? { source: it.source } : {}),
+          ...(it.manualOverride ? { manualOverride: true } : {}),
+        }))
         .filter((it) => it.title.length > 0 || it.amount > 0);
       const res = await fetch("/api/payroll/monthly", {
         method: "PATCH",
@@ -2412,6 +2460,55 @@ export function WorkerDeductionsModal({
         onToast(`کسورات و خالص حقوق ${worker.fullName} با موفقیت ذخیره شد.`, "ok");
         await onSaved();
         onClose();
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const isManagerRole = userRole === "MANAGER" || userRole === "SITE_SUPERVISOR";
+  const [moveTargets, setMoveTargets] = useState<Record<string, string>>({});
+  const adjacentMonths = (() => {
+    const [yStr, mStr] = monthKey.split("-");
+    const y = Number(yStr) || 1405;
+    const m = Number(mStr) || 10;
+    const opts: string[] = [];
+    for (let delta = -2; delta <= 3; delta++) {
+      if (delta === 0) continue;
+      let nm = m + delta;
+      let ny = y;
+      while (nm < 1) { nm += 12; ny -= 1; }
+      while (nm > 12) { nm -= 12; ny += 1; }
+      opts.push(`${ny}-${String(nm).padStart(2, "0")}`);
+    }
+    return opts;
+  })();
+
+  async function moveAdvanceMonth(it: { title: string; amount: number; externalRef?: string }) {
+    if (!it.externalRef) return;
+    const targetMk = moveTargets[it.externalRef] || adjacentMonths[2] || adjacentMonths[0];
+    if (!targetMk || targetMk === monthKey) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/payroll/advance-override", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workerId: worker.id,
+          externalRef: it.externalRef,
+          fromMonthKey: monthKey,
+          toMonthKey: targetMk,
+          amount: Math.max(0, Math.round(Number(it.amount) || 0)),
+          title: it.title.trim(),
+        }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        onToast(out.error || "خطا در انتقال مساعده به ماه دیگر", "warn");
+      } else {
+        setItems((prev) => prev.filter((x) => x.externalRef !== it.externalRef));
+        onToast(`مساعده به ${getMonthTitleFa(targetMk)} منتقل شد (با حفظ تصمیم دستی مدیر).`, "ok");
+        await onSaved();
       }
     } finally {
       setBusy(false);
@@ -2487,35 +2584,78 @@ export function WorkerDeductionsModal({
             <div style={{ fontSize: "11px", color: "var(--text-sec)" }}>قلم دلخواهی ثبت نشده است.</div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-              {items.map((it, idx) => (
-                <div key={idx} style={{ display: "flex", gap: "6px", alignItems: "center" }}>
-                  <input
-                    className="field-input"
-                    style={{ flex: 1, padding: "5px 8px", fontSize: "12px" }}
-                    placeholder="عنوان (مثلاً قسط وام)"
-                    value={it.title}
-                    onChange={(e) => setItems((prev) => prev.map((r, i) => (i === idx ? { ...r, title: e.target.value } : r)))}
-                  />
-                  <input
-                    type="number"
-                    min={0}
-                    className="field-input"
-                    dir="ltr"
-                    style={{ width: "140px", padding: "5px 8px", fontSize: "12px" }}
-                    placeholder="مبلغ (ریال)"
-                    value={it.amount}
-                    onChange={(e) => setItems((prev) => prev.map((r, i) => (i === idx ? { ...r, amount: Math.max(0, Number(e.target.value) || 0) } : r)))}
-                  />
-                  <button
-                    type="button"
-                    className="micro-btn"
-                    style={{ color: "var(--absent)" }}
-                    onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
-                  >
-                    <Trash2 size={12} />
-                  </button>
+              {items.map((it, idx) => {
+                const isSynced = Boolean(it.locked || it.externalRef);
+                const isLocked = isSynced && !isManagerRole;
+                return (
+                <div key={idx} style={{ display: "flex", flexDirection: "column", gap: "4px", background: isSynced ? "#fef3c7" : undefined, borderRadius: isSynced ? "8px" : undefined, padding: isSynced ? "6px" : undefined }}>
+                  <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                    <input
+                      className="field-input"
+                      style={{ flex: 1, padding: "5px 8px", fontSize: "12px", background: isLocked ? "transparent" : "#fff", fontWeight: isSynced ? 700 : undefined }}
+                      placeholder="عنوان (مثلاً قسط وام)"
+                      value={it.title}
+                      readOnly={isLocked}
+                      disabled={isLocked}
+                      onChange={(e) => setItems((prev) => prev.map((r, i) => (i === idx ? { ...r, title: e.target.value } : r)))}
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      className="field-input"
+                      dir="ltr"
+                      style={{ width: "130px", padding: "5px 8px", fontSize: "12px", background: isLocked ? "transparent" : "#fff", fontWeight: isSynced ? 700 : undefined }}
+                      placeholder="مبلغ (ریال)"
+                      value={it.amount}
+                      readOnly={isLocked}
+                      disabled={isLocked}
+                      onChange={(e) => setItems((prev) => prev.map((r, i) => (i === idx ? { ...r, amount: Math.max(0, Number(e.target.value) || 0) } : r)))}
+                    />
+                    {isLocked ? (
+                      <span className="badge warn" style={{ fontSize: "10px", whiteSpace: "nowrap" }} title="همگام‌سازی‌شده از سامانه انبار (فقط مدیر مجاز به ویرایش/انتقال است)">
+                        🔒 قفل سیستمی
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="micro-btn"
+                        style={{ color: "var(--absent)" }}
+                        title={isSynced ? "حذف از این ماه (توسط مدیر)" : "حذف"}
+                        onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
+                  {isSynced && isManagerRole && it.externalRef && (
+                    <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", fontSize: "10.5px" }}>
+                      <span className="badge ok" style={{ fontSize: "10px" }}>
+                        🔓 ویرایش مدیر باز است {it.manualOverride ? "(تغییر دستی ثبت‌شده)" : ""}
+                      </span>
+                      <select
+                        className="field-select"
+                        style={{ padding: "2px 6px", fontSize: "10.5px", width: "auto" }}
+                        value={moveTargets[it.externalRef] || adjacentMonths[2] || adjacentMonths[0]}
+                        onChange={(e) => setMoveTargets((prev) => ({ ...prev, [it.externalRef!]: e.target.value }))}
+                      >
+                        {adjacentMonths.map((mk) => (
+                          <option key={mk} value={mk}>انتقال به {getMonthTitleFa(mk)}</option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="micro-btn"
+                        disabled={busy}
+                        onClick={() => moveAdvanceMonth(it)}
+                        style={{ fontWeight: 800, color: "#0369a1", borderColor: "#0369a1" }}
+                      >
+                        انتقال ماه
+                      </button>
+                    </div>
+                  )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

@@ -56,8 +56,8 @@ export default function LoginPage() {
     projectName: string;
     logoDataUrl: string;
   }>({
-    companyName: "شرکت نمونه",
-    projectName: "پروژه خط انتقال گاز ۵۶ اینچ کارگاه نمونه - تبریز",
+    companyName: "شرکت نمونه صنعتی",
+    projectName: "پروژه اجرایی نمونه",
     logoDataUrl: "",
   });
 

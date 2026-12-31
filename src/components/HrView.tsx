@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { ArrowLeftRight, Bell, Eye, Lock, Plus, Search, TrendingUp, Unlock, UserPlus, Users, Wallet } from "lucide-react";
+import { ArrowLeftRight, Bell, Eye, FileSpreadsheet, Lock, Plus, Search, TrendingUp, Unlock, UserPlus, Users, Wallet } from "lucide-react";
+import { isSupervisionUnit, sortWorkers, type WorkerSortMode } from "@/lib/domain";
 import { getMonthTitleFa, toFa } from "@/lib/jalali";
 import type { BootstrapResponse, WorkerDTO } from "@/lib/types";
 import { ActiveTransfersStrip, MonthSwitcherBar } from "./MonthSwitcherBar";
@@ -58,6 +59,7 @@ export function HrView({
   const [persSearch, setPersSearch] = useState("");
   const [persStatus, setPersStatus] = useState<"active" | "inactive" | "all">("active");
   const [persUnit, setPersUnit] = useState("all");
+  const [persSortBy, setPersSortBy] = useState<WorkerSortMode>("entryDate");
   const tab = activeTab ?? internalTab;
   const setTab = (t: HrTab) => {
     setInternalTab(t);
@@ -178,12 +180,15 @@ export function HrView({
 
       {tab === "personnel" && (() => {
         const q = persSearch.trim().toLowerCase();
-        const list = data.workers.filter((w) => {
-          if (persStatus !== "all" && w.status !== persStatus) return false;
-          if (persUnit !== "all" && w.unitId !== persUnit) return false;
-          if (q && !`${w.fullName} ${w.code} ${w.role} ${w.empType}`.toLowerCase().includes(q)) return false;
-          return true;
-        });
+        const list = sortWorkers(
+          data.workers.filter((w) => {
+            if (persStatus !== "all" && w.status !== persStatus) return false;
+            if (persUnit !== "all" && w.unitId !== persUnit) return false;
+            if (q && !`${w.fullName} ${w.code} ${w.role} ${w.empType}`.toLowerCase().includes(q)) return false;
+            return true;
+          }),
+          persSortBy
+        );
         return (
           <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
             <section className="card card-navy-top" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
@@ -191,9 +196,18 @@ export function HrView({
                 <div className="section-title">
                   <UserPlus size={16} /> اضافه و کسر نفرات ({toFa(list.length)} نفر)
                 </div>
-                <button type="button" className="btn-amber" onClick={onAddWorker}>
-                  <Plus size={14} /> افزودن نیرو
-                </button>
+                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                  <a
+                    className="btn-secondary"
+                    href={`/api/export/personnel?monthKey=${encodeURIComponent(data.viewMonthKey)}&unitId=${encodeURIComponent(persUnit)}&status=${encodeURIComponent(persStatus)}&search=${encodeURIComponent(persSearch.trim())}&sortBy=${encodeURIComponent(persSortBy)}&sheet=roster&format=xlsx`}
+                    style={{ textDecoration: "none" }}
+                  >
+                    <FileSpreadsheet size={14} /> خروجی اکسل کل نفرات (.xlsx)
+                  </a>
+                  <button type="button" className="btn-amber" onClick={onAddWorker}>
+                    <Plus size={14} /> افزودن نیرو
+                  </button>
+                </div>
               </div>
               <div className="row-flex">
                 <div className="search-wrap">
@@ -203,6 +217,17 @@ export function HrView({
                 <select className="field-select" style={{ width: "auto", minWidth: "150px" }} value={persUnit} onChange={(e) => setPersUnit(e.target.value)}>
                   <option value="all">همه واحدها</option>
                   {data.units.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+                </select>
+                <select
+                  className="field-select"
+                  style={{ width: "auto", minWidth: "135px" }}
+                  value={persSortBy}
+                  onChange={(e) => setPersSortBy(e.target.value as WorkerSortMode)}
+                >
+                  <option value="entryDate">مرتب‌سازی: تاریخ ورود</option>
+                  <option value="lastName">مرتب‌سازی: نام خانوادگی</option>
+                  <option value="firstName">مرتب‌سازی: نام</option>
+                  <option value="code">مرتب‌سازی: کد پرسنلی</option>
                 </select>
                 <div className="filter-pills">
                   {(["active", "inactive", "all"] as const).map((st) => (
@@ -239,7 +264,11 @@ export function HrView({
                         <td>{u?.name || "—"}</td>
                         <td><span className={`badge ${inact ? "err" : "ok"}`}>{inact ? "تسویه" : "فعال"}</span></td>
                         <td style={{ whiteSpace: "nowrap" }}>
-                          <button type="button" className="micro-btn" onClick={() => onOpenWorkerLifetime(w.id)}>پرونده</button>{" "}
+                          {!isSupervisionUnit(u) && (
+                            <>
+                              <button type="button" className="micro-btn" onClick={() => onOpenWorkerLifetime(w.id)}>پرونده</button>{" "}
+                            </>
+                          )}
                           <button type="button" className="micro-btn" onClick={() => onOpenWorkerReport(w)}>کارت</button>{" "}
                           <button type="button" className="micro-btn" onClick={() => onEditWorker(w)}>ویرایش</button>{" "}
                           {inact ? (

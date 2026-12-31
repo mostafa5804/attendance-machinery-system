@@ -3,6 +3,7 @@ import {
   formatJalaliShortFromParts,
   g2j,
   getDaysInJalaliMonth,
+  getMachineryMonthBasisDays,
   isHolidayOrFriday,
   monthKeyFrom,
   pad2,
@@ -567,6 +568,48 @@ export function resolveMachineMonthTerms(
   };
 }
 
+export interface MachineryMonthBasisInfo {
+  monthBasisDays: number;
+  basisMode: "ACTUAL_DAYS" | "FIXED_30";
+  basisLabel: string;
+  monthlyFullRate: number;
+  proratedDailyRate: number;
+}
+
+/**
+ * Computes consistent monthly day basis (31/30/29 or fixed 30) and monthly-equivalent rate
+ * for machinery reports, matrices, lifetime views, and Excel exports.
+ */
+export function computeMachineryMonthBasis(params: {
+  monthKey: string;
+  category: string;
+  unitRate: number;
+  machineryMonthBasis?: string | null;
+}): MachineryMonthBasisInfo {
+  const { jy, jm } = parseMonthKey(params.monthKey);
+  const basisMode: "ACTUAL_DAYS" | "FIXED_30" =
+    params.machineryMonthBasis === "FIXED_30" ? "FIXED_30" : "ACTUAL_DAYS";
+  const monthBasisDays = getMachineryMonthBasisDays(jy, jm, basisMode);
+  const isLight = params.category !== "HEAVY";
+  const shiftBasis = isLight ? 12 : 9;
+  const monthlyFullRate = isLight
+    ? Math.round((params.unitRate || 0) * monthBasisDays)
+    : Math.round((params.unitRate || 0) * shiftBasis * monthBasisDays);
+  const proratedDailyRate =
+    monthBasisDays > 0 ? Math.round(monthlyFullRate / monthBasisDays) : 0;
+  const basisLabel =
+    basisMode === "FIXED_30"
+      ? `ثابت ۳۰ روزه`
+      : `روز واقعی ماه (${toFa(monthBasisDays)} روز)`;
+  return {
+    monthBasisDays,
+    basisMode,
+    basisLabel,
+    monthlyFullRate,
+    proratedDailyRate,
+  };
+}
+
 export interface MordadPayrollRow {
   worker: WorkerDTO;
   presentDays: number;
@@ -583,7 +626,7 @@ export interface MordadPayrollRow {
   supplementaryInsurance: number;
   advanceDeduction: number;
   miscDeduction: number;
-  customDeductionItems: { title: string; amount: number }[];
+  customDeductionItems: { title: string; amount: number; locked?: boolean; externalRef?: string; source?: string; manualOverride?: boolean; overrideBy?: string; overrideAt?: string }[];
   customDeductionsTotal: number;
   totalDeductions: number;
   bonus: number;
@@ -595,16 +638,25 @@ export interface MordadPayrollRow {
   note: string;
 }
 
-export function parseCustomDeductionItems(raw?: string | null): { title: string; amount: number }[] {
+export function parseCustomDeductionItems(raw?: string | null): { title: string; amount: number; locked?: boolean; externalRef?: string; source?: string; manualOverride?: boolean; overrideBy?: string; overrideAt?: string }[] {
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed
-      .map((item) => ({
-        title: String((item as { title?: unknown })?.title ?? "").trim(),
-        amount: Math.max(0, Math.round(Number((item as { amount?: unknown })?.amount) || 0)),
-      }))
+      .map((item) => {
+        const obj = item as { title?: unknown; amount?: unknown; locked?: unknown; externalRef?: unknown; source?: unknown; manualOverride?: unknown; overrideBy?: unknown; overrideAt?: unknown };
+        return {
+          title: String(obj?.title ?? "").trim(),
+          amount: Math.max(0, Math.round(Number(obj?.amount) || 0)),
+          ...(obj?.locked ? { locked: true } : {}),
+          ...(typeof obj?.externalRef === "string" && obj.externalRef ? { externalRef: obj.externalRef } : {}),
+          ...(typeof obj?.source === "string" && obj.source ? { source: obj.source } : {}),
+          ...(obj?.manualOverride ? { manualOverride: true } : {}),
+          ...(typeof obj?.overrideBy === "string" && obj.overrideBy ? { overrideBy: obj.overrideBy } : {}),
+          ...(typeof obj?.overrideAt === "string" && obj.overrideAt ? { overrideAt: obj.overrideAt } : {}),
+        };
+      })
       .filter((it) => it.title.length > 0 || it.amount > 0);
   } catch {
     return [];
@@ -713,4 +765,217 @@ export function computeMordadPayrollRow(params: {
     netPay,
     note: defaultNote,
   };
+}
+
+/**
+ * Identifies the Supervision organizational unit (واحد نظارت).
+ * Personnel in this unit ONLY use Attendance; financial/payroll/lifetime profile are restricted.
+ */
+export function isSupervisionUnit(unit?: { code?: string | null; name?: string | null } | null): boolean {
+  if (!unit) return false;
+  const code = (unit.code || "").trim().toLowerCase();
+  const name = (unit.name || "").trim();
+  return code === "supervision" || code === "u_supervision" || name.includes("نظارت");
+}
+
+/**
+ * Converts a Jalali/Gregorian startDate string (e.g. "1404/05/12" or "۱۴۰۴/۵/۱۲")
+ * into a sortable YYYYMMDD integer (older dates first; empty/invalid dates last = 99999999).
+ */
+export function parseJalaliStartDateSortKey(dateStr?: string | null): number {
+  if (!dateStr) return 99999999;
+  const ascii = dateStr
+    .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+    .trim();
+  const m = /(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/.exec(ascii);
+  if (!m) return 99999999;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (!Number.isFinite(y) || !Number.isFinite(mo) || !Number.isFinite(d)) return 99999999;
+  return y * 10000 + mo * 100 + d;
+}
+
+export function getMachineGroupKey(category: string, ownershipType: string): string {
+  const cat = category === "HEAVY" ? "HEAVY" : "LIGHT";
+  const own = ownershipType === "COMPANY" ? "COMPANY" : "RENTED";
+  return `${cat}_${own}`;
+}
+
+export function getMachineGroupLabel(category: string, ownershipType: string): string {
+  const catFa = category === "HEAVY" ? "سنگین" : "سبک";
+  const ownFa = ownershipType === "COMPANY" ? "شرکتی" : "استیجاری";
+  return `${catFa} — ${ownFa}`;
+}
+
+const MACHINE_GROUP_ORDER: Record<string, number> = {
+  LIGHT_COMPANY: 1,
+  LIGHT_RENTED: 2,
+  HEAVY_COMPANY: 3,
+  HEAVY_RENTED: 4,
+};
+
+/**
+ * Sorts machines transparently by Category (LIGHT/HEAVY) -> Ownership (COMPANY/RENTED) -> Entry Date (oldest to newest) -> Code.
+ */
+export function sortMachinesByEntryDate<
+  T extends { category: string; ownershipType: string; startDate?: string | null; code: string }
+>(machines: T[]): T[] {
+  return [...machines].sort((a, b) => {
+    const ga = MACHINE_GROUP_ORDER[getMachineGroupKey(a.category, a.ownershipType)] ?? 9;
+    const gb = MACHINE_GROUP_ORDER[getMachineGroupKey(b.category, b.ownershipType)] ?? 9;
+    if (ga !== gb) return ga - gb;
+    const da = parseJalaliStartDateSortKey(a.startDate);
+    const db = parseJalaliStartDateSortKey(b.startDate);
+    if (da !== db) return da - db;
+    return a.code.localeCompare(b.code, "fa", { numeric: true });
+  });
+}
+
+export type WorkerSortMode = "entryDate" | "lastName" | "firstName" | "code";
+
+export function getWorkerCodePrefix(empType?: string | null): string {
+  const t = (empType || "").trim();
+  if (t === "کرمان") return "K";
+  if (t === "نظارت") return "N";
+  if (t === "مشاور") return "M";
+  return "P";
+}
+
+export function getMachineCodePrefix(category: string, ownershipType: string): string {
+  const cat = category === "HEAVY" ? "H" : "L";
+  const own = ownershipType === "COMPANY" ? "C" : "R";
+  return `${cat}-${own}`;
+}
+
+export function computeNextCodeForPrefix(existingCodes: string[], prefix: string): string {
+  const re = new RegExp(`^${prefix.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&")}-(\\d+)$`, "i");
+  let maxN = 0;
+  for (const c of existingCodes) {
+    const m = re.exec((c || "").trim());
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > maxN) maxN = n;
+    }
+  }
+  const next = maxN + 1;
+  return `${prefix}-${String(next).padStart(2, "0")}`;
+}
+
+export function sortWorkers<
+  T extends {
+    code: string;
+    firstName?: string | null;
+    lastName?: string | null;
+    fullName?: string | null;
+    startDate?: string | null;
+    empType?: string | null;
+  }
+>(workers: T[], mode: WorkerSortMode = "entryDate"): T[] {
+  return [...workers].sort((a, b) => {
+    if (mode === "lastName") {
+      return (
+        (a.lastName || "").localeCompare(b.lastName || "", "fa") ||
+        (a.firstName || "").localeCompare(b.firstName || "", "fa")
+      );
+    }
+    if (mode === "firstName") {
+      return (
+        (a.firstName || "").localeCompare(b.firstName || "", "fa") ||
+        (a.lastName || "").localeCompare(b.lastName || "", "fa")
+      );
+    }
+    if (mode === "code") {
+      return (a.code || "").localeCompare(b.code || "", "en", { numeric: true });
+    }
+    // Default: entryDate (oldest -> newest), tie-break by code then lastName
+    const da = parseJalaliStartDateSortKey(a.startDate);
+    const db = parseJalaliStartDateSortKey(b.startDate);
+    if (da !== db) return da - db;
+    return (
+      (a.code || "").localeCompare(b.code || "", "en", { numeric: true }) ||
+      (a.lastName || "").localeCompare(b.lastName || "", "fa")
+    );
+  });
+}
+
+export interface WorkerCategoryConfig {
+  name: string;
+  prefix: string;
+}
+
+export interface MachineCategoryConfig {
+  category: "LIGHT" | "HEAVY";
+  ownershipType: "COMPANY" | "RENTED";
+  name: string;
+  prefix: string;
+}
+
+export const DEFAULT_WORKER_CATEGORIES: WorkerCategoryConfig[] = [
+  { name: "پرسنل", prefix: "P" },
+  { name: "کرمان", prefix: "K" },
+  { name: "نظارت", prefix: "N" },
+  { name: "مشاور", prefix: "M" },
+];
+
+export const DEFAULT_MACHINE_CATEGORIES: MachineCategoryConfig[] = [
+  { category: "LIGHT", ownershipType: "COMPANY", name: "سبک شرکتی", prefix: "L-C" },
+  { category: "LIGHT", ownershipType: "RENTED", name: "سبک استیجاری", prefix: "L-R" },
+  { category: "HEAVY", ownershipType: "COMPANY", name: "سنگین شرکتی", prefix: "H-C" },
+  { category: "HEAVY", ownershipType: "RENTED", name: "سنگین استیجاری", prefix: "H-R" },
+];
+
+export function parseWorkerCategories(json?: string | null): WorkerCategoryConfig[] {
+  if (!json) return DEFAULT_WORKER_CATEGORIES;
+  try {
+    const arr = JSON.parse(json);
+    if (!Array.isArray(arr) || arr.length === 0) return DEFAULT_WORKER_CATEGORIES;
+    const cleaned = arr
+      .filter((x) => x && typeof x.name === "string" && typeof x.prefix === "string")
+      .map((x) => ({ name: x.name.trim(), prefix: x.prefix.trim().toUpperCase() }))
+      .filter((x) => x.name && x.prefix);
+    return cleaned.length > 0 ? cleaned : DEFAULT_WORKER_CATEGORIES;
+  } catch {
+    return DEFAULT_WORKER_CATEGORIES;
+  }
+}
+
+export function parseMachineCategories(json?: string | null): MachineCategoryConfig[] {
+  if (!json) return DEFAULT_MACHINE_CATEGORIES;
+  try {
+    const arr = JSON.parse(json);
+    if (!Array.isArray(arr) || arr.length === 0) return DEFAULT_MACHINE_CATEGORIES;
+    const cleaned = arr
+      .filter((x) => x && typeof x.name === "string" && typeof x.prefix === "string")
+      .map((x) => ({
+        category: (x.category === "HEAVY" ? "HEAVY" : "LIGHT") as "LIGHT" | "HEAVY",
+        ownershipType: (x.ownershipType === "COMPANY" ? "COMPANY" : "RENTED") as "COMPANY" | "RENTED",
+        name: x.name.trim(),
+        prefix: x.prefix.trim().toUpperCase(),
+      }))
+      .filter((x) => x.name && x.prefix);
+    return cleaned.length > 0 ? cleaned : DEFAULT_MACHINE_CATEGORIES;
+  } catch {
+    return DEFAULT_MACHINE_CATEGORIES;
+  }
+}
+
+export function resolveWorkerPrefixFromConfig(empType: string | null | undefined, json?: string | null): string {
+  const list = parseWorkerCategories(json);
+  const t = (empType || "").trim();
+  const found = list.find((c) => c.name === t);
+  return found ? found.prefix : getWorkerCodePrefix(t);
+}
+
+export function resolveMachinePrefixFromConfig(
+  category: string,
+  ownershipType: string,
+  json?: string | null
+): string {
+  const list = parseMachineCategories(json);
+  const cat = category === "HEAVY" ? "HEAVY" : "LIGHT";
+  const own = ownershipType === "COMPANY" ? "COMPANY" : "RENTED";
+  const found = list.find((c) => c.category === cat && c.ownershipType === own);
+  return found ? found.prefix : getMachineCodePrefix(cat, own);
 }

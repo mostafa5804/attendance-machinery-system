@@ -37,7 +37,16 @@ import {
   parseMonthKey,
   toFa,
 } from "@/lib/jalali";
-import { getLockInfo, getPendingTransfersCount } from "@/lib/domain";
+import {
+  getLockInfo,
+  getMachineGroupKey,
+  getMachineGroupLabel,
+  getPendingTransfersCount,
+  isSupervisionUnit,
+  sortMachinesByEntryDate,
+  sortWorkers,
+  type WorkerSortMode,
+} from "@/lib/domain";
 import type {
   AttendanceDTO,
   BootstrapResponse,
@@ -57,9 +66,11 @@ import { TrendsPanel } from "./TrendsPanel";
 import { TransfersPanel } from "./TransfersPanel";
 import { AlertsPanel } from "./AlertsPanel";
 import { UnlockRequestsPanel } from "./UnlockRequestsPanel";
+import { LeaveRequestsPanel } from "./LeaveRequestsPanel";
 import { SupervisorView } from "./SupervisorView";
 import { PantryView } from "./PantryView";
 import { ReportsHubPanel } from "./ReportsHubPanel";
+import { ManagerSettingsPanel } from "./ManagerSettingsPanel";
 import { JalaliDatePicker } from "./JalaliDatePicker";
 import { DefaultLogoSvg } from "./LogoSvg";
 
@@ -121,6 +132,7 @@ export type ManagerTab =
   | "personnel"
   | "machines"
   | "supervisors"
+  | "leaves"
   | "locks"
   | "settings";
 
@@ -177,6 +189,7 @@ export function ManagerView({
   const [persUnit, setPersUnit] = useState("all");
   const [persStatus, setPersStatus] = useState<"active" | "inactive" | "all">("active");
   const [persEmpType, setPersEmpType] = useState("all");
+  const [persSortBy, setPersSortBy] = useState<WorkerSortMode>("entryDate");
   const [persViewMode, setPersViewMode] = useState<"table" | "cards">("table");
   const [selWorkers, setSelWorkers] = useState<Set<string>>(() => new Set());
   const [selDstUnit, setSelDstUnit] = useState(data.units[0]?.id || "u_exec");
@@ -392,15 +405,18 @@ export function ManagerView({
   const exitedThisMonth = data.workers.filter((w) => w.status === "inactive" && w.exitDate && w.exitDate.startsWith(ymPrefix));
 
   const customHolidaysInView = data.customHolidays.filter((h) => h.monthKey === data.viewMonthKey);
-  const filteredPersonnel = data.workers.filter((w) => {
-    if (persStatus === "active" && w.status === "inactive") return false;
-    if (persStatus === "inactive" && w.status !== "inactive") return false;
-    if (persUnit !== "all" && w.unitId !== persUnit) return false;
-    if (persEmpType !== "all" && w.empType !== persEmpType) return false;
-    const q = persSearch.trim().toLowerCase();
-    if (q && !`${w.fullName} ${w.code} ${w.role}`.toLowerCase().includes(q)) return false;
-    return true;
-  });
+  const filteredPersonnel = sortWorkers(
+    data.workers.filter((w) => {
+      if (persStatus === "active" && w.status === "inactive") return false;
+      if (persStatus === "inactive" && w.status !== "inactive") return false;
+      if (persUnit !== "all" && w.unitId !== persUnit) return false;
+      if (persEmpType !== "all" && w.empType !== persEmpType) return false;
+      const q = persSearch.trim().toLowerCase();
+      if (q && !`${w.fullName} ${w.code} ${w.role}`.toLowerCase().includes(q)) return false;
+      return true;
+    }),
+    persSortBy
+  );
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
@@ -884,9 +900,18 @@ export function ManagerView({
               <div className="section-title">
                 <UserPlus size={16} /> اضافه و کسر نفرات ({toFa(filteredPersonnel.length)} نفر)
               </div>
-              <button type="button" className="btn-amber" onClick={onAddWorker}>
-                <Plus size={14} /> افزودن نیرو
-              </button>
+              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                <a
+                  className="btn-secondary"
+                  href={`/api/export/personnel?monthKey=${encodeURIComponent(data.viewMonthKey)}&unitId=${encodeURIComponent(persUnit)}&status=${encodeURIComponent(persStatus)}&empType=${encodeURIComponent(persEmpType)}&search=${encodeURIComponent(persSearch.trim())}&sortBy=${encodeURIComponent(persSortBy)}&sheet=roster&format=xlsx`}
+                  style={{ textDecoration: "none" }}
+                >
+                  <FileSpreadsheet size={14} /> خروجی اکسل کل نفرات (.xlsx)
+                </a>
+                <button type="button" className="btn-amber" onClick={onAddWorker}>
+                  <Plus size={14} /> افزودن نیرو
+                </button>
+              </div>
             </div>
             <div className="row-flex">
               <div className="search-wrap">
@@ -896,6 +921,18 @@ export function ManagerView({
               <select className="field-select" style={{ width: "auto", minWidth: "160px" }} value={persUnit} onChange={(e) => setPersUnit(e.target.value)}>
                 <option value="all">همه واحدها</option>
                 {data.units.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+              </select>
+              <select
+                className="field-select"
+                style={{ width: "auto", minWidth: "135px" }}
+                value={persSortBy}
+                onChange={(e) => setPersSortBy(e.target.value as WorkerSortMode)}
+                title="مرتب‌سازی نفرات"
+              >
+                <option value="entryDate">مرتب‌سازی: تاریخ ورود</option>
+                <option value="lastName">مرتب‌سازی: نام خانوادگی</option>
+                <option value="firstName">مرتب‌سازی: نام</option>
+                <option value="code">مرتب‌سازی: کد پرسنلی</option>
               </select>
             </div>
             <div className="filter-pills">
@@ -989,7 +1026,11 @@ export function ManagerView({
                         <td>{u?.name || "—"}</td>
                         <td><span className={`badge ${inact ? "err" : "ok"}`} style={{ fontSize: "9.5px", padding: "1px 5px" }}>{inact ? "کسرشده" : "فعال"}</span></td>
                         <td style={{ whiteSpace: "nowrap" }}>
-                          <button type="button" className="micro-btn" onClick={() => onOpenWorkerLifetime(w.id)}>پرونده</button>{" "}
+                          {!isSupervisionUnit(u) && (
+                            <>
+                              <button type="button" className="micro-btn" onClick={() => onOpenWorkerLifetime(w.id)}>پرونده</button>{" "}
+                            </>
+                          )}
                           <button type="button" className="micro-btn" onClick={() => onOpenWorkerReport(w)}>کارت</button>{" "}
                           <button type="button" className="micro-btn" onClick={() => onEditWorker(w)}>ویرایش</button>{" "}
                           {inact ? (
@@ -1154,16 +1195,25 @@ export function ManagerView({
         </div>
       )}
 
-      {/* MACHINERY MANAGEMENT CRUD TAB (Mirrors Personnel) */}
+      {/* MACHINERY MANAGEMENT CRUD TAB (Mirrors Personnel, Auto-Numbered by Entry Date) */}
       {tab === "machines" && (() => {
         const mq = machMgmtSearch.trim().toLowerCase();
-        const filteredMachines = data.machines.filter((m) => {
-          if (machMgmtStatus !== "all" && m.status !== machMgmtStatus) return false;
-          if (machMgmtUnit !== "all" && m.unitId !== machMgmtUnit) return false;
-          if (machMgmtOwn !== "all" && m.ownershipType !== machMgmtOwn) return false;
-          if (machMgmtCat !== "all" && m.category !== machMgmtCat) return false;
-          if (mq && !`${m.type} ${m.code} ${m.ownerName} ${m.operatorName} ${m.iban || ""}`.toLowerCase().includes(mq)) return false;
-          return true;
+        const filteredMachines = sortMachinesByEntryDate(
+          data.machines.filter((m) => {
+            if (machMgmtStatus !== "all" && m.status !== machMgmtStatus) return false;
+            if (machMgmtUnit !== "all" && m.unitId !== machMgmtUnit) return false;
+            if (machMgmtOwn !== "all" && m.ownershipType !== machMgmtOwn) return false;
+            if (machMgmtCat !== "all" && m.category !== machMgmtCat) return false;
+            if (mq && !`${m.type} ${m.code} ${m.ownerName} ${m.operatorName} ${m.iban || ""}`.toLowerCase().includes(mq)) return false;
+            return true;
+          })
+        );
+        const groupCounters = new Map<string, number>();
+        const numberedMachines = filteredMachines.map((m, idx) => {
+          const gk = getMachineGroupKey(m.category, m.ownershipType);
+          const gIdx = (groupCounters.get(gk) || 0) + 1;
+          groupCounters.set(gk, gIdx);
+          return { m, totalIdx: idx + 1, groupIdx: gIdx, groupLabel: getMachineGroupLabel(m.category, m.ownershipType) };
         });
         const actM = data.machines.filter((m) => m.status !== "inactive").length;
         const exitM = data.machines.filter((m) => m.status === "inactive").length;
@@ -1175,9 +1225,16 @@ export function ManagerView({
             <section className="card card-navy-top" style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
               <div className="row-flex">
                 <div className="section-title">
-                  <Truck size={16} /> مدیریت جامع ماشین‌آلات — اضافه و کسر ({toFa(filteredMachines.length)} دستگاه)
+                  <Truck size={16} /> مدیریت جامع ماشین‌آلات — اضافه و کسر ({toFa(filteredMachines.length)} دستگاه · مرتب‌شده بر اساس تاریخ ورود)
                 </div>
                 <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                  <a
+                    className="btn-secondary"
+                    href={`/api/export/machinery?monthKey=${encodeURIComponent(data.viewMonthKey)}&category=${machMgmtCat === "all" ? "ALL" : machMgmtCat}&ownership=${machMgmtOwn}&unitId=${encodeURIComponent(machMgmtUnit)}&status=${machMgmtStatus}&search=${encodeURIComponent(machMgmtSearch.trim())}&sheet=roster&format=xlsx`}
+                    style={{ textDecoration: "none" }}
+                  >
+                    <FileSpreadsheet size={14} /> خروجی اکسل کل ماشین‌آلات (.xlsx)
+                  </a>
                   <button type="button" className="btn-secondary" onClick={() => onAddMachine("LIGHT")}>
                     <Plus size={14} /> افزودن سبک
                   </button>
@@ -1252,6 +1309,7 @@ export function ManagerView({
                           }}
                         />
                       </th>
+                      <th>ردیف</th>
                       <th>کد</th>
                       <th className="text-right">نوع دستگاه</th>
                       <th>رده / مالکیت</th>
@@ -1265,7 +1323,7 @@ export function ManagerView({
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredMachines.map((m) => {
+                    {numberedMachines.map(({ m, totalIdx, groupIdx, groupLabel }) => {
                       const u = data.units.find((x) => x.id === m.unitId);
                       const inact = m.status === "inactive";
                       const isChecked = selMachines.has(m.id);
@@ -1284,6 +1342,9 @@ export function ManagerView({
                                 })
                               }
                             />
+                          </td>
+                          <td style={{ whiteSpace: "nowrap", fontSize: "11px" }} title={groupLabel}>
+                            <strong>{toFa(totalIdx)}</strong>
                           </td>
                           <td>{m.code}</td>
                           <td className="text-right"><strong>{m.type}</strong></td>
@@ -1653,6 +1714,16 @@ export function ManagerView({
         </div>
       )}
 
+      {/* LEAVE REQUESTS (FM06) TAB */}
+      {tab === "leaves" && (
+        <LeaveRequestsPanel
+          data={data}
+          mode="executive"
+          onRefresh={onRefresh}
+          onToast={onToast}
+        />
+      )}
+
       {/* LOCKS, UNLOCK REQUESTS, AUDIT LOG & EXCEL MISMATCH REPORT TAB */}
       {tab === "locks" && (
         <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
@@ -1798,525 +1869,9 @@ export function ManagerView({
         </div>
       )}
 
-      {/* SETTINGS TAB */}
+      {/* SETTINGS TAB (Redesigned Compact Tabbed Layout) */}
       {tab === "settings" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-          <section className="card card-navy-top">
-            <div className="section-title" style={{ marginBottom: "8px" }}><Settings size={15} /> تنظیمات عمومی پروژه</div>
-            <div className="form-grid cols-2">
-              <div><label className="field-label">نام پروژه</label><input className="field-input" value={setForm.projectName} onChange={(e) => setSetForm({ ...setForm, projectName: e.target.value })} /></div>
-              <div><label className="field-label">نام شرکت</label><input className="field-input" value={setForm.companyName} onChange={(e) => setSetForm({ ...setForm, companyName: e.target.value })} /></div>
-              <div><label className="field-label">ساب‌دامین</label><input className="field-input" dir="ltr" style={{ textAlign: "left" }} value={setForm.subdomainLabel} onChange={(e) => setSetForm({ ...setForm, subdomainLabel: e.target.value })} /></div>
-              <div><label className="field-label">شیفت استاندارد (ساعت)</label><input type="number" className="field-input" value={setForm.standardShiftHours} onChange={(e) => setSetForm({ ...setForm, standardShiftHours: Number(e.target.value) })} /></div>
-              <div><label className="field-label">مهلت قفل خودکار (ساعت)</label><input type="number" className="field-input" value={setForm.lockHours} onChange={(e) => setSetForm({ ...setForm, lockHours: Number(e.target.value) })} /></div>
-            </div>
-            <div style={{ marginTop: "9px", display: "flex", justifyContent: "flex-end" }}>
-              <button type="button" className="btn-primary" onClick={() => saveSettings({
-                projectName: setForm.projectName,
-                companyName: setForm.companyName,
-                subdomainLabel: setForm.subdomainLabel,
-                standardShiftHours: setForm.standardShiftHours,
-                lockHours: setForm.lockHours,
-              }, "تنظیمات پروژه ذخیره شد.")}>
-                <Save size={14} /> ذخیره تنظیمات
-              </button>
-            </div>
-          </section>
-
-          <section className="card">
-            <div className="section-title" style={{ marginBottom: "8px" }}><Bell size={15} /> آستانه هشدارها و قوانین مرخصی</div>
-            <div className="form-grid cols-3">
-              <div><label className="field-label">سقف مرخصی متوالی (روز)</label><input type="number" className="field-input" value={setForm.maxLeaveDays} onChange={(e) => setSetForm({ ...setForm, maxLeaveDays: Number(e.target.value) })} /></div>
-              <div><label className="field-label">آستانه غیبت متوالی (روز)</label><input type="number" className="field-input" value={setForm.maxAbsentDays} onChange={(e) => setSetForm({ ...setForm, maxAbsentDays: Number(e.target.value) })} /></div>
-              <div><label className="field-label">اضافه‌کاری روزانه (ساعت)</label><input type="number" className="field-input" value={setForm.maxDailyOt} onChange={(e) => setSetForm({ ...setForm, maxDailyOt: Number(e.target.value) })} /></div>
-              <div><label className="field-label">اضافه‌کاری ماهانه (ساعت)</label><input type="number" className="field-input" value={setForm.maxMonthlyOt} onChange={(e) => setSetForm({ ...setForm, maxMonthlyOt: Number(e.target.value) })} /></div>
-              <div><label className="field-label">خرابی متوالی دستگاه (روز)</label><input type="number" className="field-input" value={setForm.maxBreakdownDays} onChange={(e) => setSetForm({ ...setForm, maxBreakdownDays: Number(e.target.value) })} /></div>
-              <div><label className="field-label">استندبای طولانی (روز)</label><input type="number" className="field-input" value={setForm.maxStandbyDays} onChange={(e) => setSetForm({ ...setForm, maxStandbyDays: Number(e.target.value) })} /></div>
-            </div>
-            <div style={{ marginTop: "9px", display: "flex", justifyContent: "flex-end" }}>
-              <button type="button" className="btn-amber" onClick={() => saveSettings({
-                maxLeaveDays: setForm.maxLeaveDays,
-                maxAbsentDays: setForm.maxAbsentDays,
-                maxDailyOt: setForm.maxDailyOt,
-                maxMonthlyOt: setForm.maxMonthlyOt,
-                maxBreakdownDays: setForm.maxBreakdownDays,
-                maxStandbyDays: setForm.maxStandbyDays,
-              }, "قوانین هشدارها ذخیره شدند.")}>
-                ذخیره آستانه هشدارها
-              </button>
-            </div>
-          </section>
-
-          <section className="card">
-            <div className="section-title" style={{ marginBottom: "8px" }}>تنظیمات وعده‌های بخش آبدارخانه</div>
-            <div className="wcard-sub" style={{ marginBottom: "8px" }}>
-              به‌طور پیش‌فرض فقط آمار کل / ناهار فعال است. در صورت نیاز می‌توانید وعده شام یا صبحانه را نیز فعال کنید.
-            </div>
-            <div style={{ display: "flex", gap: "16px", flexWrap: "wrap" }}>
-              <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px", cursor: "pointer" }}>
-                <input
-                  type="checkbox"
-                  checked={Boolean(data.settings.pantryDinnerEnabled)}
-                  onChange={(e) => saveSettings({ pantryDinnerEnabled: e.target.checked }, "تنظیم وعده شام آبدارخانه ذخیره شد.")}
-                />
-                فعال‌سازی ستون «شام» در پنل آبدارخانه
-              </label>
-              <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12px", cursor: "pointer" }}>
-                <input
-                  type="checkbox"
-                  checked={Boolean(data.settings.pantryBreakfastEnabled)}
-                  onChange={(e) => saveSettings({ pantryBreakfastEnabled: e.target.checked }, "تنظیم وعده صبحانه آبدارخانه ذخیره شد.")}
-                />
-                فعال‌سازی ستون «صبحانه» در پنل آبدارخانه
-              </label>
-            </div>
-          </section>
-
-          <section className="card">
-            <div className="section-title" style={{ marginBottom: "8px" }}>تغییر گروهی حقوق و نرخ ماشین‌آلات از تاریخ خاص (سال جدید)</div>
-            <div className="wcard-sub" style={{ marginBottom: "8px" }}>
-              محاسبات ماه‌های قبل از تاریخ شروع بدون تغییر باقی می‌مانند و نرخ جدید از تاریخ تعیین‌شده اعمال می‌شود.
-            </div>
-            <div className="form-grid cols-3">
-              <div>
-                <label className="field-label">هدف تغییر نرخ</label>
-                <select className="field-select" value={bulkRateKind} onChange={(e) => { setBulkRateKind(e.target.value as "worker" | "machine"); setBulkRateFilter("all"); }}>
-                  <option value="worker">حقوق پایه ۲۴ روز پرسنل</option>
-                  <option value="machine">نرخ قرارداد ماشین‌آلات</option>
-                </select>
-              </div>
-              <div>
-                <label className="field-label">گروه هدف</label>
-                <select className="field-select" value={bulkRateFilter} onChange={(e) => setBulkRateFilter(e.target.value)}>
-                  <option value="all">همه موارد فعال</option>
-                  {bulkRateKind === "worker" ? (
-                    <>
-                      <option value="پرسنل">فقط پرسنل</option>
-                      <option value="نظارت">فقط نظارت</option>
-                      <option value="مشاور">فقط مشاور</option>
-                      <option value="کرمان">فقط کرمان</option>
-                    </>
-                  ) : (
-                    <>
-                      <option value="LIGHT">فقط ماشین‌آلات سبک</option>
-                      <option value="HEAVY">فقط ماشین‌آلات سنگین</option>
-                    </>
-                  )}
-                </select>
-              </div>
-              <div>
-                <label className="field-label">تاریخ شروع اعمال (شمسی)</label>
-                <input className="field-input" dir="ltr" placeholder="1406/01/01" value={bulkRateDate} onChange={(e) => setBulkRateDate(e.target.value)} />
-              </div>
-              <div>
-                <label className="field-label">نوع افزایش</label>
-                <select className="field-select" value={bulkRateMode} onChange={(e) => setBulkRateMode(e.target.value as "percent" | "fixed")}>
-                  <option value="percent">درصدی (مثلاً +۲۵٪)</option>
-                  <option value="fixed">مبلغ ثابت (ریال)</option>
-                </select>
-              </div>
-              <div>
-                <label className="field-label">{bulkRateMode === "percent" ? "درصد افزایش (٪)" : "مبلغ افزایش (ریال)"}</label>
-                <input type="number" className="field-input" dir="ltr" value={bulkRateVal} onChange={(e) => setBulkRateVal(e.target.value)} />
-              </div>
-              <div>
-                <label className="field-label">توضیح / علت</label>
-                <input className="field-input" value={bulkRateReason} onChange={(e) => setBulkRateReason(e.target.value)} />
-              </div>
-            </div>
-            <div style={{ marginTop: "9px", display: "flex", justifyContent: "flex-end" }}>
-              <button
-                type="button"
-                className="btn-amber"
-                disabled={bulkRateBusy}
-                onClick={async () => {
-                  const val = Number(bulkRateVal);
-                  if (!Number.isFinite(val) || val === 0) {
-                    onToast("مقدار افزایش نامعتبر است.", "warn");
-                    return;
-                  }
-                  if (!window.confirm(`آیا از اعمال افزایش ${bulkRateMode === "percent" ? `${val}%` : `${val} ریال`} از تاریخ ${bulkRateDate} مطمئن هستید؟`)) return;
-                  setBulkRateBusy(true);
-                  try {
-                    const res = await fetch("/api/rates", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({
-                        mode: "bulk",
-                        kind: bulkRateKind,
-                        effectiveFromDate: bulkRateDate,
-                        changeType: bulkRateMode,
-                        value: val,
-                        filter: bulkRateFilter,
-                        reason: bulkRateReason,
-                      }),
-                    });
-                    const out = await res.json();
-                    if (!res.ok) onToast(out.error || "خطا در اعمال افزایش نرخ", "warn");
-                    else {
-                      onToast(`نرخ جدید برای ${toFa(out.count)} مورد از تاریخ ${bulkRateDate} ثبت شد.`, "ok");
-                      await onRefresh();
-                    }
-                  } finally {
-                    setBulkRateBusy(false);
-                  }
-                }}
-              >
-                {bulkRateBusy ? "در حال اعمال..." : "اعمال تغییر نرخ گروهی"}
-              </button>
-            </div>
-          </section>
-
-          <section className="card">
-            <div className="section-title" style={{ marginBottom: "8px" }}><ArrowLeftRight size={15} /> سطح اختیار جابه‌جایی نفرات و ماشین‌آلات</div>
-            <div className="policy-grid">
-              <button
-                type="button"
-                className={`policy-opt ${data.settings.transferPolicy === "free_notify" ? "active" : ""}`}
-                onClick={() => saveSettings({ transferPolicy: "free_notify" }, "سیاست جابه‌جایی تغییر یافت.")}
-              >
-                <strong>آزاد با اعلان به مدیر</strong>
-                <span className="wcard-sub">جابه‌جایی سرپرست به سرپرست پس از تأیید طرفین فوراً فعال می‌شود و اعلان برای مدیر ثبت می‌گردد.</span>
-              </button>
-              <button
-                type="button"
-                className={`policy-opt ${data.settings.transferPolicy !== "free_notify" ? "active" : ""}`}
-                onClick={() => saveSettings({ transferPolicy: "require_approval" }, "سیاست جابه‌جایی تغییر یافت.")}
-              >
-                <strong>نیازمند تأیید مدیر</strong>
-                <span className="wcard-sub">جابه‌جایی‌ها پس از تأیید سرپرست مقصد، وارد کارتابل «در انتظار تأیید مدیر» می‌شوند.</span>
-              </button>
-            </div>
-          </section>
-
-          <section className="card">
-            <div className="section-title" style={{ marginBottom: "8px" }}>
-              تعطیلات رسمی / اضافی ماه ({getMonthTitleFa(data.viewMonthKey)}) — پشتیبانی ۱۴۰۴ تا ۱۴۰۸
-            </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "8px" }}>
-              {customHolidaysInView.length ? (
-                customHolidaysInView.map((h) => (
-                  <span key={`${h.monthKey}_${h.jDay}`} className="badge holiday">
-                    {toFa(h.jDay)} {h.title}{" "}
-                    <button
-                      type="button"
-                      style={{ fontWeight: 700, marginRight: "3px" }}
-                      onClick={async () => {
-                        await fetch(`/api/holidays?monthKey=${encodeURIComponent(h.monthKey)}&jDay=${h.jDay}`, { method: "DELETE" });
-                        await onRefresh();
-                      }}
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))
-              ) : (
-                <span className="wcard-sub">تعطیلی سفارشی ثبت نشده است (جمعه‌ها و تعطیلات رسمی شمسی خودکار هستند).</span>
-              )}
-            </div>
-            <div className="row-flex">
-              <input type="number" min={1} max={31} className="field-input" style={{ width: "90px" }} placeholder="روز (۱..۳۱)" value={holDay} onChange={(e) => setHolDay(e.target.value)} />
-              <input className="field-input" style={{ flex: 1 }} placeholder="عنوان تعطیلی رسمی" value={holTitle} onChange={(e) => setHolTitle(e.target.value)} />
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={async () => {
-                  const dNum = Number(holDay);
-                  if (dNum < 1 || dNum > 31) { onToast("روز معتبر بین ۱ تا ۳۱ وارد کنید.", "warn"); return; }
-                  const res = await fetch("/api/holidays", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ monthKey: data.viewMonthKey, jDay: dNum, title: holTitle || "تعطیل رسمی" }),
-                  });
-                  if (res.ok) {
-                    setHolDay(""); setHolTitle("");
-                    onToast("تعطیلی اضافه شد.", "ok");
-                    await onRefresh();
-                  }
-                }}
-              >
-                افزودن تعطیلی
-              </button>
-            </div>
-          </section>
-
-          <section className="card">
-            <div className="section-title" style={{ marginBottom: "8px" }}>
-              <Wallet size={15} /> تنظیمات فرمول حقوق (فرمت مرداد ۱۴۰۵) و فرجه پیش‌فرض بازگشایی
-            </div>
-            <div className="form-grid cols-2">
-              <div>
-                <label className="field-label">فرمول محاسبه حقوق پایه</label>
-                <select
-                  className="field-select"
-                  value={setForm.payrollFormulaMode || "base24"}
-                  onChange={(e) => setSetForm({ ...setForm, payrollFormulaMode: e.target.value })}
-                >
-                  <option value="base24">مبنای ۲۴ روزه اقماری (حضور × مبلغ ۲۴ روز ÷ ۲۴)</option>
-                  <option value="month_days">مبنای کل ایام ماه (۳۰/۳۱ روز)</option>
-                </select>
-              </div>
-              <div>
-                <label className="field-label">مدت پیش‌فرض فرجه بازگشایی (دقیقه)</label>
-                <input
-                  type="number"
-                  min={15}
-                  max={10080}
-                  className="field-input"
-                  value={setForm.defaultUnlockMinutes || 240}
-                  onChange={(e) => setSetForm({ ...setForm, defaultUnlockMinutes: Number(e.target.value) })}
-                />
-              </div>
-              <div>
-                <label className="field-label">ضریب اضافه‌کاری</label>
-                <input
-                  type="number"
-                  step={0.1}
-                  min={0.5}
-                  max={4}
-                  className="field-input"
-                  value={setForm.overtimeCoeff ?? 1.4}
-                  onChange={(e) => setSetForm({ ...setForm, overtimeCoeff: Number(e.target.value) })}
-                />
-              </div>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", paddingTop: "18px" }}>
-                <input
-                  type="checkbox"
-                  checked={Boolean(setForm.includeOvertimePay)}
-                  onChange={(e) => setSetForm({ ...setForm, includeOvertimePay: e.target.checked })}
-                />
-                <span style={{ fontSize: "12px" }}>احتساب اضافه‌کاری در فرمول حقوق</span>
-              </div>
-            </div>
-            <div style={{ marginTop: "9px", display: "flex", justifyContent: "flex-end" }}>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() =>
-                  saveSettings(
-                    {
-                      payrollFormulaMode: setForm.payrollFormulaMode || "base24",
-                      includeOvertimePay: Boolean(setForm.includeOvertimePay),
-                      overtimeCoeff: Number(setForm.overtimeCoeff) || 1.4,
-                      defaultUnlockMinutes: Number(setForm.defaultUnlockMinutes) || 240,
-                    },
-                    "تنظیمات حقوق و فرجه بازگشایی ذخیره شد."
-                  )
-                }
-              >
-                <Save size={14} /> ذخیره تنظیمات حقوق و فرجه
-              </button>
-            </div>
-          </section>
-
-          <section className="card">
-            <div className="section-title" style={{ marginBottom: "8px" }}>امضاکنندگان اسناد چاپی و PDF</div>
-            <div className="form-grid cols-3">
-              <div><label className="field-label">ستون اول (تهیه کننده)</label><input className="field-input" value={setForm.sigPreparer || ""} onChange={(e) => setSetForm({ ...setForm, sigPreparer: e.target.value })} /></div>
-              <div><label className="field-label">ستون دوم (تایید کننده)</label><input className="field-input" value={setForm.sigReviewer || ""} onChange={(e) => setSetForm({ ...setForm, sigReviewer: e.target.value })} /></div>
-              <div><label className="field-label">ستون سوم (تصویب کننده)</label><input className="field-input" value={setForm.sigApprover || ""} onChange={(e) => setSetForm({ ...setForm, sigApprover: e.target.value })} /></div>
-            </div>
-            <div style={{ marginTop: "9px", display: "flex", justifyContent: "flex-end" }}>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => saveSettings({ sigPreparer: setForm.sigPreparer, sigReviewer: setForm.sigReviewer, sigApprover: setForm.sigApprover }, "امضاکنندگان چاپ ذخیره شدند.")}
-              >
-                <Save size={14} /> ذخیره امضاکنندگان
-              </button>
-            </div>
-          </section>
-
-          <section className="card">
-            <div className="section-title" style={{ marginBottom: "8px" }}>
-              <FileSpreadsheet size={15} /> ورود کارکرد ماهانه از اکسل ({getMonthTitleFa(data.viewMonthKey)})
-            </div>
-            <div className="row-flex" style={{ gap: "8px" }}>
-              <select className="field-select" style={{ width: "auto", minWidth: "220px" }} value={impMode} onChange={(e) => setImpMode(e.target.value as "personnel_monthly" | "machinery_light" | "machinery_heavy")}>
-                <option value="personnel_monthly">کارکرد ماهانه پرسنل انسانی</option>
-                <option value="machinery_light">روکش ماشین‌آلات سبک</option>
-                <option value="machinery_heavy">روکش ماشین‌آلات سنگین</option>
-              </select>
-              <label className="btn-amber" style={{ cursor: impBusy ? "wait" : "pointer" }}>
-                <Upload size={14} /> {impBusy ? "در حال پردازش..." : "انتخاب و ورود فایل Excel"}
-                <input
-                  type="file"
-                  accept=".xlsx,.xls"
-                  style={{ display: "none" }}
-                  disabled={impBusy}
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    e.target.value = "";
-                    if (!f) return;
-                    setImpBusy(true);
-                    try {
-                      const fd = new FormData();
-                      fd.append("file", f);
-                      fd.append("mode", impMode);
-                      fd.append("monthKey", data.viewMonthKey);
-                      const res = await fetch("/api/import/excel", { method: "POST", body: fd });
-                      const out = await res.json();
-                      if (!res.ok) onToast(out.error || "خطا در ورود اکسل", "warn");
-                      else {
-                        onToast(`ورود موفق: ${toFa(out.matched)} تطبیق، ${toFa(out.recordsUpserted)} رکورد ثبت شد.`, "ok");
-                        await onRefresh();
-                      }
-                    } finally {
-                      setImpBusy(false);
-                    }
-                  }}
-                />
-              </label>
-            </div>
-          </section>
-
-          <section className="card">
-            <div className="section-title" style={{ marginBottom: "8px" }}>لوگو، فاوآیکون برنامه و پشتیبان‌گیری</div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
-              {/* Main Company Logo */}
-              <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2">
-                <div className="text-xs font-bold">لوگوی اصلی شرکت (هدر، سایدبار و چاپ)</div>
-                <div className="row-flex" style={{ justifyContent: "flex-start", gap: "10px" }}>
-                  <div className="logo-preview-box">
-                    {data.settings.logoDataUrl ? <img src={data.settings.logoDataUrl} alt="لوگو" /> : <DefaultLogoSvg size={48} />}
-                  </div>
-                  <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                    <label className="btn-secondary" style={{ cursor: "pointer" }}>
-                      <Upload size={13} /> آپلود لوگو
-                      <input
-                        type="file"
-                        accept="image/*"
-                        style={{ display: "none" }}
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (!f) return;
-                          const rd = new FileReader();
-                          rd.onload = () => saveSettings({ logoDataUrl: String(rd.result || "") }, "لوگوی شرکت ذخیره شد.");
-                          rd.readAsDataURL(f);
-                        }}
-                      />
-                    </label>
-                    {data.settings.logoDataUrl && (
-                      <button type="button" className="btn-danger" onClick={() => saveSettings({ logoDataUrl: "" }, "لوگو حذف شد.")}>
-                        حذف
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Dedicated Favicon & PWA App Icon */}
-              <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 space-y-2">
-                <div className="text-xs font-bold">لوگوی مجزای فاوآیکون و آیکون برنامه (مربعی / PWA)</div>
-                <div className="row-flex" style={{ justifyContent: "flex-start", gap: "10px" }}>
-                  <div className="logo-preview-box">
-                    {data.settings.appIconDataUrl ? (
-                      <img src={data.settings.appIconDataUrl} alt="آیکون برنامه" />
-                    ) : data.settings.logoDataUrl ? (
-                      <img src={data.settings.logoDataUrl} alt="آیکون فعلی" style={{ opacity: 0.6 }} />
-                    ) : (
-                      <DefaultLogoSvg size={48} />
-                    )}
-                  </div>
-                  <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                    <label className="btn-primary" style={{ cursor: "pointer" }}>
-                      <Upload size={13} /> آپلود آیکون مجزا
-                      <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp,image/x-icon"
-                        style={{ display: "none" }}
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          if (!f) return;
-                          const rd = new FileReader();
-                          rd.onload = () => {
-                            const rawUrl = String(rd.result || "");
-                            const img = new Image();
-                            img.onload = () => {
-                              try {
-                                const renderPng = (sz: number) => {
-                                  const c = document.createElement("canvas");
-                                  c.width = sz;
-                                  c.height = sz;
-                                  const ctx = c.getContext("2d");
-                                  if (!ctx) return "";
-                                  ctx.clearRect(0, 0, sz, sz);
-                                  const scale = Math.min(sz / img.width, sz / img.height);
-                                  const dw = img.width * scale;
-                                  const dh = img.height * scale;
-                                  ctx.drawImage(img, (sz - dw) / 2, (sz - dh) / 2, dw, dh);
-                                  return c.toDataURL("image/png");
-                                };
-                                const png512 = renderPng(512);
-                                const png192 = renderPng(192);
-                                if (png512 && png192) {
-                                  saveSettings(
-                                    { appIconDataUrl: png512, appIcon192DataUrl: png192 } as Record<string, unknown>,
-                                    "فاوآیکون و آیکون نصب برنامه (۱۹۲ و ۵۱۲) ذخیره شد."
-                                  );
-                                  return;
-                                }
-                              } catch {
-                                // fallback
-                              }
-                              saveSettings({ appIconDataUrl: rawUrl }, "فاوآیکون و آیکون برنامه ذخیره شد.");
-                            };
-                            img.onerror = () => saveSettings({ appIconDataUrl: rawUrl }, "فاوآیکون و آیکون برنامه ذخیره شد.");
-                            img.src = rawUrl;
-                          };
-                          rd.readAsDataURL(f);
-                        }}
-                      />
-                    </label>
-                    {data.settings.appIconDataUrl && (
-                      <button type="button" className="btn-danger" onClick={() => saveSettings({ appIconDataUrl: "" }, "آیکون مجزا حذف شد.")}>
-                        حذف
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div style={{ display: "flex", gap: "7px", flexWrap: "wrap" }}>
-              <a className="btn-primary" href="/api/backup" style={{ textDecoration: "none" }}>
-                <Download size={14} /> دانلود بکاپ کامل JSON
-              </a>
-              <a className="btn-secondary" href="/api/backup/sqlite" style={{ textDecoration: "none" }}>
-                <Database size={14} /> دانلود دیتابیس SQLite (.db)
-              </a>
-              <label className="btn-amber" style={{ cursor: "pointer" }}>
-                <Upload size={14} /> بازیابی بکاپ JSON
-                <input
-                  type="file"
-                  accept=".json,application/json"
-                  style={{ display: "none" }}
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    e.target.value = "";
-                    if (!f) return;
-                    if (!window.confirm("بازیابی فایل JSON باعث جایگزینی داده‌های کارکرد با نسخه انتخابی می‌شود (حساب‌های کاربری حفظ می‌شوند). ادامه می‌دهید؟")) return;
-                    try {
-                      const txt = await f.text();
-                      const res = await fetch("/api/backup", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: txt,
-                      });
-                      const out = await res.json();
-                      if (!res.ok) onToast(out.error || "خطا در بازیابی", "warn");
-                      else {
-                        onToast("بکاپ JSON با موفقیت بازیابی شد.", "ok");
-                        await onRefresh();
-                      }
-                    } catch {
-                      onToast("فایل JSON معتبر نیست.", "warn");
-                    }
-                  }}
-                />
-              </label>
-            </div>
-          </section>
-        </div>
+        <ManagerSettingsPanel data={data} onRefresh={onRefresh} onToast={onToast} />
       )}
     </div>
   );

@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, Grid3X3, Printer, Search } from "lucide-react";
+import { ChevronDown, ChevronUp, FileSpreadsheet, Grid3X3, Printer, Search } from "lucide-react";
+import { isSupervisionUnit, sortWorkers, type WorkerSortMode } from "@/lib/domain";
 import {
   WEEKDAY_SHORT,
   getDaysInJalaliMonth,
@@ -29,11 +30,12 @@ interface Props {
   customHolidays: CustomHolidayLite[];
   settings?: SettingsDTO;
   hideUnitFilter?: boolean;
+  hideExports?: boolean;
   onEditCell?: (worker: WorkerDTO, jDay: number, existing?: AttendanceDTO) => void;
   onOpenCellComments?: (worker: WorkerDTO, jDay: number) => void;
   onOpenOfficialMehr?: (unitId: string) => void;
   onOpenWorkerReport: (workerId: string) => void;
-  onOpenWorkerLifetime: (workerId: string) => void;
+  onOpenWorkerLifetime?: (workerId: string) => void;
 }
 
 export function PersonnelMatrix({
@@ -50,6 +52,7 @@ export function PersonnelMatrix({
   customHolidays,
   settings,
   hideUnitFilter,
+  hideExports,
   onEditCell,
   onOpenCellComments,
   onOpenOfficialMehr,
@@ -60,6 +63,12 @@ export function PersonnelMatrix({
   const [unitFilter, setUnitFilter] = useState("all");
   const [empTypeFilter, setEmpTypeFilter] = useState("all");
   const [showZero, setShowZero] = useState(false);
+  const [sortBy, setSortBy] = useState<WorkerSortMode>("entryDate");
+  const supervisionUnitIds = useMemo(
+    () => new Set(units.filter((u) => isSupervisionUnit(u)).map((u) => u.id)),
+    [units]
+  );
+  const xlsxUrl = `/api/export/personnel?monthKey=${encodeURIComponent(viewMonthKey)}&unitId=${encodeURIComponent(hideUnitFilter ? "all" : unitFilter)}&empType=${encodeURIComponent(empTypeFilter)}&search=${encodeURIComponent(search.trim())}&sortBy=${encodeURIComponent(sortBy)}&format=xlsx`;
   const [expandedMobId, setExpandedMobId] = useState<string | null>(null);
 
   const { jy, jm } = parseMonthKey(viewMonthKey);
@@ -95,13 +104,15 @@ export function PersonnelMatrix({
     let grandSum = 0;
     let grandEq = 0;
 
-    const rows = workers
-      .filter((w) => {
+    const rows = sortWorkers(
+      workers.filter((w) => {
         if (unitFilter !== "all" && w.unitId !== unitFilter) return false;
         if (!hideUnitFilter && empTypeFilter !== "all" && w.empType !== empTypeFilter) return false;
         if (q && !`${w.lastName} ${w.firstName} ${w.code} ${w.role}`.toLowerCase().includes(q)) return false;
         return true;
-      })
+      }),
+      sortBy
+    )
       .map((w) => {
         const cells: { status: string; hours: number }[] = [];
         let reg = 0;
@@ -157,7 +168,7 @@ export function PersonnelMatrix({
     }
 
     return { rows, dayTotals, grandReg, grandOt, grandHol, grandSum, grandEq };
-  }, [workers, attMap, viewMonthKey, unitFilter, hideUnitFilter, empTypeFilter, showZero, search, daysInM, jy, jm, customHolidays, stdHours, currentMonthDay]);
+  }, [workers, attMap, viewMonthKey, unitFilter, hideUnitFilter, empTypeFilter, showZero, search, sortBy, daysInM, jy, jm, customHolidays, stdHours, currentMonthDay]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
@@ -168,13 +179,18 @@ export function PersonnelMatrix({
             {monthLocked && <span className="badge ok">تأیید و قفل نهایی ماه</span>}
             {isHr && <span className="badge info">فقط‌خواندنی</span>}
           </div>
-          <div style={{ display: "flex", gap: "5px", flexWrap: "wrap" }}>
-            {onOpenOfficialMehr && (
-              <button type="button" className="btn-amber" onClick={() => onOpenOfficialMehr(unitFilter)}>
-                <Printer size={14} /> فرمت رسمی مهر ۱۴۰۵ (چاپ و اکسل)
-              </button>
-            )}
-          </div>
+          {!hideExports && (
+            <div style={{ display: "flex", gap: "5px", flexWrap: "wrap" }}>
+              <a className="btn-secondary" href={xlsxUrl} style={{ textDecoration: "none" }}>
+                <FileSpreadsheet size={14} /> خروجی اکسل (.xlsx)
+              </a>
+              {onOpenOfficialMehr && (
+                <button type="button" className="btn-amber" onClick={() => onOpenOfficialMehr(unitFilter)}>
+                  <Printer size={14} /> گزارش رسمی حضور و غیاب (چاپ و اکسل)
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="row-flex">
@@ -205,6 +221,18 @@ export function PersonnelMatrix({
               ))}
             </select>
           )}
+          <select
+            className="field-select"
+            style={{ width: "auto", minWidth: "135px" }}
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as WorkerSortMode)}
+            title="مرتب‌سازی نفرات"
+          >
+            <option value="entryDate">مرتب‌سازی: تاریخ ورود</option>
+            <option value="lastName">مرتب‌سازی: نام خانوادگی</option>
+            <option value="firstName">مرتب‌سازی: نام</option>
+            <option value="code">مرتب‌سازی: کد پرسنلی</option>
+          </select>
           <label style={{ display: "inline-flex", alignItems: "center", gap: "5px", fontSize: "11.5px", cursor: "pointer" }}>
             <input type="checkbox" checked={showZero} onChange={(e) => setShowZero(e.target.checked)} />
             نمایش تسویه‌شده‌ها / کارکرد صفر
@@ -249,17 +277,32 @@ export function PersonnelMatrix({
                     </div>
                     <div className="wcard-sub">{r.worker.role}</div>
                   </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: "5px", flexShrink: 0 }}>
-                    <button
-                      type="button"
-                      className="micro-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenWorkerReport(r.worker.id);
-                      }}
-                    >
-                      کارت تکی
-                    </button>
+                  <div style={{ display: "flex", alignItems: "center", gap: "5px", flexShrink: 0, flexWrap: "wrap" }}>
+                    {onOpenWorkerLifetime && !supervisionUnitIds.has(r.worker.unitId) && (
+                      <button
+                        type="button"
+                        className="micro-btn"
+                        style={{ background: "#e0f2fe", color: "#0369a1", borderColor: "#7dd3fc" }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenWorkerLifetime(r.worker.id);
+                        }}
+                      >
+                        تاریخچه کل ماه‌ها
+                      </button>
+                    )}
+                    {!hideExports && (
+                      <button
+                        type="button"
+                        className="micro-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenWorkerReport(r.worker.id);
+                        }}
+                      >
+                        کارت تکی
+                      </button>
+                    )}
                     <span className="badge ok">{toFa(r.sum)} س</span>
                     <span className="badge navy">{toFaFixed(r.eq, 1)} روز</span>
                     {isExp ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
@@ -451,20 +494,28 @@ export function PersonnelMatrix({
                 <td className="col-stat">{toFa(r.rate)}٪</td>
                 <td className="col-note">{r.note}</td>
                 <td className="no-print" style={{ whiteSpace: "nowrap" }}>
-                  <button
-                    type="button"
-                    className="micro-btn"
-                    onClick={() => onOpenWorkerReport(r.worker.id)}
-                  >
-                    تکی
-                  </button>{" "}
-                  <button
-                    type="button"
-                    className="micro-btn"
-                    onClick={() => onOpenWorkerLifetime(r.worker.id)}
-                  >
-                    پرونده
-                  </button>
+                  {!hideExports && (
+                    <button
+                      type="button"
+                      className="micro-btn"
+                      onClick={() => onOpenWorkerReport(r.worker.id)}
+                    >
+                      تکی
+                    </button>
+                  )}
+                  {onOpenWorkerLifetime && !supervisionUnitIds.has(r.worker.unitId) && (
+                    <>
+                      {" "}
+                      <button
+                        type="button"
+                        className="micro-btn"
+                        style={{ background: "#e0f2fe", color: "#0369a1", borderColor: "#7dd3fc" }}
+                        onClick={() => onOpenWorkerLifetime(r.worker.id)}
+                      >
+                        {isHr ? "تاریخچه کل ماه‌ها" : "پرونده"}
+                      </button>
+                    </>
+                  )}
                 </td>
               </tr>
             ))}

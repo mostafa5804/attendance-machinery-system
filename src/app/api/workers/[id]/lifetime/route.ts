@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { hasHrPrivileges, requireUser } from "@/lib/auth";
-import { computeMordadPayrollRow } from "@/lib/domain";
+import { computeMordadPayrollRow, isSupervisionUnit } from "@/lib/domain";
 import { sanitizeWorkerForRole } from "@/lib/privacy";
 import { getDaysInJalaliMonth, getMonthTitleFa, isHolidayOrFriday, parseMonthKey } from "@/lib/jalali";
 
@@ -21,12 +21,25 @@ export async function GET(
   const { id } = await context.params;
   const worker = await prisma.worker.findUnique({ where: { id }, include: { unit: true } });
   if (!worker) return NextResponse.json({ error: "نیرو یافت نشد." }, { status: 404 });
+  if (isSupervisionUnit(worker.unit)) {
+    return NextResponse.json(
+      { error: "برای پرسنل واحد نظارت فقط ثبت و نمایش حضور و غیاب فعال است و پرونده پرسنلی/مالی در دسترس نیست." },
+      { status: 403 }
+    );
+  }
   if (user.role === "SUPERVISOR" && !canHr && worker.unitId !== user.unitId) {
     return NextResponse.json({ error: "دسترسی غیرمجاز به پرونده این نیرو." }, { status: 403 });
   }
 
-  const [settings, records, months, holidays, history, guests, transfers, units, payrollRows, rateHistory] = await Promise.all([
-    prisma.systemSetting.findUnique({ where: { id: "default" } }),
+  const settings = await prisma.systemSetting.findUnique({ where: { id: "default" } });
+  if (user.role === "SUPERVISOR" && !canHr && settings && settings.supervisorWorkerHistoryEnabled === false) {
+    return NextResponse.json(
+      { error: "مشاهده تاریخچه کارکرد تمام ماه‌ها توسط مدیر سایت غیرفعال شده است." },
+      { status: 403 }
+    );
+  }
+
+  const [records, months, holidays, history, guests, transfers, units, payrollRows, rateHistory] = await Promise.all([
     prisma.attendanceRecord.findMany({ where: { workerId: id } }),
     prisma.monthState.findMany({ orderBy: { monthKey: "asc" } }),
     prisma.customHoliday.findMany(),
@@ -178,6 +191,7 @@ export async function GET(
 
   return NextResponse.json({
     worker: sanitizeWorkerForRole(worker, canHr ? "MANAGER" : user.role),
+    hideFinancials: !canHr,
     rows,
     grand,
     timeline,

@@ -187,6 +187,12 @@ export interface UnlockRequestDTO {
 export interface DeductionCustomItem {
   title: string;
   amount: number;
+  locked?: boolean;
+  externalRef?: string;
+  source?: string;
+  manualOverride?: boolean;
+  overrideBy?: string;
+  overrideAt?: string;
 }
 
 export interface PantryLocationSplitDTO {
@@ -266,6 +272,16 @@ export interface SettingsDTO {
   logoDataUrl: string;
   appIconDataUrl?: string;
   maxLeaveDays: number;
+  monthlyLeaveQuota?: number;
+  travelDaysEnabled?: boolean;
+  travelDaysPosition?: "START" | "END" | string;
+  leavePolicyMode?: "FIXED" | "ROTATIONAL" | string;
+  firstHalfWorkDays?: number;
+  firstHalfLeaveDays?: number;
+  secondHalfWorkDays?: number;
+  secondHalfLeaveDays?: number;
+  esfandNonLeapMode?: "DEDUCT_WORK" | "DEDUCT_LEAVE" | string;
+  machineryMonthBasis?: "ACTUAL_DAYS" | "FIXED_30" | string;
   maxAbsentDays: number;
   maxDailyOt: number;
   maxMonthlyOt: number;
@@ -281,6 +297,9 @@ export interface SettingsDTO {
   pantryDinnerEnabled?: boolean;
   pantryBreakfastEnabled?: boolean;
   pantryReminderEnabled?: boolean;
+  supervisorWorkerHistoryEnabled?: boolean;
+  workerCategoriesJson?: string;
+  machineCategoriesJson?: string;
 }
 
 export interface AuditLogDTO {
@@ -347,6 +366,7 @@ export interface AttendanceCommentDTO {
 }
 
 export interface BootstrapResponse {
+  pendingLeaveCount?: number;
   user: UserLiteDTO;
   settings: SettingsDTO;
   viewMonthKey: string;

@@ -16,7 +16,7 @@ import {
   toFaFixed,
   type CustomHolidayLite,
 } from "@/lib/jalali";
-import { computeMordadPayrollRow, resolveMachineMonthTerms } from "@/lib/domain";
+import { computeMachineryMonthBasis, computeMordadPayrollRow, resolveMachineMonthTerms } from "@/lib/domain";
 import { ModalBackdrop } from "./ModalBackdrop";
 import type { AttendanceDTO, MachineDTO, MachineLogDTO, MachineMonthlyMetaDTO, MachineRateHistoryDTO, SettingsDTO, UnitDTO, WorkerDTO, WorkerMonthlyPayrollDTO, WorkerRateHistoryDTO } from "@/lib/types";
 import { DefaultLogoSvg } from "./LogoSvg";
@@ -321,6 +321,12 @@ export function MachineReportModal({
   const basis = isLight ? 12 : 9;
   const { jy, jm } = parseMonthKey(viewMonthKey);
   const daysInM = getDaysInJalaliMonth(jy, jm);
+  const basisInfo = computeMachineryMonthBasis({
+    monthKey: viewMonthKey,
+    category: machine.category,
+    unitRate: 0,
+    machineryMonthBasis: settings.machineryMonthBasis,
+  });
   const ymFa = `${toFa(jy)}/${toFa(pad2(jm))}`;
   const map = new Map(machineLogs.filter((l) => l.machineId === machine.id && l.monthKey === viewMonthKey).map((l) => [l.jDay, l]));
 
@@ -360,6 +366,12 @@ export function MachineReportModal({
   const unitRate = terms.unitRate;
   const ded = terms.deduction;
   const payable = isLight ? Math.round(eqDays * unitRate - ded) : Math.round(sH * unitRate - ded);
+  const monthlyRateInfo = computeMachineryMonthBasis({
+    monthKey: viewMonthKey,
+    category: machine.category,
+    unitRate,
+    machineryMonthBasis: settings.machineryMonthBasis,
+  });
   const formTitle = isLight ? "گزارش کارکرد ماشین‌آلات سبک" : "گزارش کارکرد ماشین‌آلات سنگین";
 
   const handleCsv = () => {
@@ -416,8 +428,12 @@ export function MachineReportModal({
             <div><strong>تاریخ کارکرد:</strong> {ymFa}/۰۱ الی {ymFa}/{toFa(daysInM)}</div>
             <div><strong>نوع دستگاه:</strong> {machine.type} ({machine.code})</div>
             <div><strong>مالکیت:</strong> {machine.ownershipType === "RENTED" ? "استیجاری" : "شرکتی"}</div>
+            <div><strong>مبنای ماه:</strong> {basisInfo.basisLabel}</div>
             {!hideFinancials && (
-              <div><strong>{isLight ? "نرخ روزانه:" : "نرخ ساعتی:"}</strong> {fmtRial(unitRate)} ریال</div>
+              <>
+                <div><strong>{isLight ? "نرخ روزانه:" : "نرخ ساعتی:"}</strong> {fmtRial(unitRate)} ریال</div>
+                <div><strong>نرخ ماهانه ({toFa(monthlyRateInfo.monthBasisDays)} روز):</strong> {fmtRial(monthlyRateInfo.monthlyFullRate)} ریال</div>
+              </>
             )}
           </div>
 
@@ -495,18 +511,28 @@ export function MachineReportModal({
 export function WorkerLifetimeModal({ workerId, onClose }: { workerId: string; onClose: () => void }) {
   const [data, setData] = useState<{
     worker: WorkerDTO & { unit?: { name: string } };
+    hideFinancials?: boolean;
     rows: { mk: string; title: string; reg: number; ot: number; hol: number; sum: number; eq: number; pres: number; abs: number; leave: number; mis: number; grossPay?: number; totalDeductions?: number; netPay?: number }[];
     grand: { reg: number; ot: number; hol: number; sum: number; eq: number; pres: number; abs: number; leave: number; mis: number; grossPay?: number; totalDeductions?: number; netPay?: number };
     timeline: { from: string; to: string; unitName: string; note: string; kind: string }[];
   } | null>(null);
+  const [errMsg, setErrMsg] = useState<string>("");
 
   useEffect(() => {
+    setErrMsg("");
     fetch(`/api/workers/${encodeURIComponent(workerId)}/lifetime`)
-      .then((r) => r.json())
-      .then((d) => { if (d.worker) setData(d); });
+      .then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          setErrMsg(d.error || "دسترسی به تاریخچه این نیرو مجاز نیست.");
+          return;
+        }
+        if (d.worker) setData(d);
+      })
+      .catch(() => setErrMsg("خطا در دریافت اطلاعات."));
   }, [workerId]);
 
-  const showGross = data?.grand.grossPay !== undefined;
+  const showGross = !data?.hideFinancials && data?.grand.grossPay !== undefined;
 
   const handleCsv = () => {
     if (!data) return;
@@ -528,11 +554,19 @@ export function WorkerLifetimeModal({ workerId, onClose }: { workerId: string; o
     <ModalBackdrop onClose={onClose} closeOnBackdrop={true}>
       <div className="modal-box modal-wide">
         <div className="modal-head">
-          <span className="modal-title"><Folder size={16} /> پرونده کامل نیرو {data ? `— ${data.worker.fullName}` : ""}</span>
+          <span className="modal-title">
+            <Folder size={16} />{" "}
+            {data?.hideFinancials ? "تاریخچه کارکرد تمام ماه‌ها (بدون ارقام مالی)" : "پرونده کامل نیرو"}
+            {data ? ` — ${data.worker.fullName}` : ""}
+          </span>
           <button type="button" className="modal-close" onClick={onClose}><X size={16} /></button>
         </div>
-        {!data ? (
-          <div style={{ padding: "18px", textAlign: "center" }}>در حال بارگذاری پرونده...</div>
+        {errMsg ? (
+          <div style={{ padding: "22px", textAlign: "center", color: "var(--absent)", fontWeight: 700, fontSize: "13px" }}>
+            {errMsg}
+          </div>
+        ) : !data ? (
+          <div style={{ padding: "18px", textAlign: "center" }}>در حال بارگذاری...</div>
         ) : (
           <div>
             <div className="indiv-meta-grid">

@@ -72,6 +72,16 @@ export async function GET(req: NextRequest) {
         logoDataUrl: settings.logoDataUrl,
         appIconDataUrl: settings.appIconDataUrl,
         maxLeaveDays: settings.maxLeaveDays,
+        monthlyLeaveQuota: settings.monthlyLeaveQuota,
+        travelDaysEnabled: settings.travelDaysEnabled,
+        travelDaysPosition: settings.travelDaysPosition,
+        leavePolicyMode: settings.leavePolicyMode,
+        firstHalfWorkDays: settings.firstHalfWorkDays,
+        firstHalfLeaveDays: settings.firstHalfLeaveDays,
+        secondHalfWorkDays: settings.secondHalfWorkDays,
+        secondHalfLeaveDays: settings.secondHalfLeaveDays,
+        esfandNonLeapMode: settings.esfandNonLeapMode,
+        machineryMonthBasis: settings.machineryMonthBasis,
         maxAbsentDays: settings.maxAbsentDays,
         maxDailyOt: settings.maxDailyOt,
         maxMonthlyOt: settings.maxMonthlyOt,
@@ -87,6 +97,9 @@ export async function GET(req: NextRequest) {
         pantryDinnerEnabled: settings.pantryDinnerEnabled,
         pantryBreakfastEnabled: settings.pantryBreakfastEnabled,
         pantryReminderEnabled: settings.pantryReminderEnabled,
+        supervisorWorkerHistoryEnabled: settings.supervisorWorkerHistoryEnabled,
+        workerCategoriesJson: settings.workerCategoriesJson,
+        machineCategoriesJson: settings.machineCategoriesJson,
       },
       viewMonthKey,
       currentMonthDay: 1,
@@ -374,6 +387,16 @@ export async function GET(req: NextRequest) {
     logoDataUrl: settings.logoDataUrl,
     appIconDataUrl: settings.appIconDataUrl,
     maxLeaveDays: settings.maxLeaveDays,
+    monthlyLeaveQuota: settings.monthlyLeaveQuota,
+    travelDaysEnabled: settings.travelDaysEnabled,
+    travelDaysPosition: settings.travelDaysPosition,
+    leavePolicyMode: settings.leavePolicyMode,
+    firstHalfWorkDays: settings.firstHalfWorkDays,
+    firstHalfLeaveDays: settings.firstHalfLeaveDays,
+    secondHalfWorkDays: settings.secondHalfWorkDays,
+    secondHalfLeaveDays: settings.secondHalfLeaveDays,
+    esfandNonLeapMode: settings.esfandNonLeapMode,
+    machineryMonthBasis: settings.machineryMonthBasis,
     maxAbsentDays: settings.maxAbsentDays,
     maxDailyOt: settings.maxDailyOt,
     maxMonthlyOt: settings.maxMonthlyOt,
@@ -389,6 +412,9 @@ export async function GET(req: NextRequest) {
     pantryDinnerEnabled: settings.pantryDinnerEnabled,
     pantryBreakfastEnabled: settings.pantryBreakfastEnabled,
     pantryReminderEnabled: settings.pantryReminderEnabled,
+    supervisorWorkerHistoryEnabled: settings.supervisorWorkerHistoryEnabled,
+    workerCategoriesJson: settings.workerCategoriesJson,
+    machineCategoriesJson: settings.machineCategoriesJson,
   };
 
   const subsDTO = submissions.map((s) => ({
@@ -519,7 +545,14 @@ export async function GET(req: NextRequest) {
     reviewedAt: r.reviewedAt ? r.reviewedAt.toISOString() : null,
   }));
 
+    const pendingLeaveCount = await prisma.leaveRequest.count({
+    where: user.role === "SUPERVISOR" && user.unitId
+      ? { status: "PENDING_APPROVAL", unitId: user.unitId }
+      : { status: "PENDING_APPROVAL" },
+  });
+
   return NextResponse.json({
+    pendingLeaveCount,
     user,
     settings: settingsDTO,
     viewMonthKey,

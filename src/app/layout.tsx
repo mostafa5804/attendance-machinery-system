@@ -2,9 +2,9 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "پروژه خط انتقال گاز ۵۶ اینچ کارگاه نمونه - تبریز | کارکرد و ماشین‌آلات",
+  title: "پروژه اجرایی نمونه | کارکرد و ماشین‌آلات",
   description:
-    "سامانه جامع حضور و غیاب پرسنل و ماشین‌آلات — شرکت نمونه (attendance.example.com)",
+    "سامانه جامع حضور و غیاب پرسنل و ماشین‌آلات — شرکت نمونه صنعتی (attendance.example.com)",
   manifest: "/manifest.json",
   icons: {
     icon: "/api/public/favicon",

@@ -1,5 +1,5 @@
 {
-  "name": "attendance-machinery-system",
+  "name": "karkard-site",
   "version": "1.0.0",
   "private": true,
   "scripts": {
@@ -7,9 +7,9 @@
     "build": "next build",
     "start": "next start",
     "db:push": "prisma db push",
-    "db:reset": "prisma db push --force-reset && tsx prisma/seed.ts",
-    "test:e2e": "tsx scripts/verify-e2e.ts",
-    "db:seed": "tsx prisma/seed.ts"
+    "db:import": "tsx prisma/import-excel.ts",
+    "db:reset": "prisma db push --force-reset && tsx prisma/import-excel.ts",
+    "test:e2e": "tsx scripts/verify-e2e.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.6.0",

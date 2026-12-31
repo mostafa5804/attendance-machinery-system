@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireUser } from "@/lib/auth";
+import { getMachineGroupKey, getMachineGroupLabel, sortMachinesByEntryDate } from "@/lib/domain";
 import { getVazirmatnFontCss } from "@/lib/report-font";
 import { formatJalaliFullFromParts, g2j, pad2, toFa } from "@/lib/jalali";
 
@@ -35,16 +36,16 @@ export async function GET(req: NextRequest) {
   const jDateFa = `${toFa(jy)}/${toFa(pad2(jm))}/${toFa(pad2(jd))}`;
   const jFull = formatJalaliFullFromParts(jy, jm, jd);
 
-  const [settings, units, machines, logs, guests] = await Promise.all([
+  const [settings, units, machinesRaw, logs, guests] = await Promise.all([
     prisma.systemSetting.findUnique({ where: { id: "default" } }),
     prisma.unit.findMany({ where: { status: "active" }, orderBy: { sortOrder: "asc" } }),
     prisma.machine.findMany({
       where: { status: "active" },
-      orderBy: [{ category: "desc" }, { ownershipType: "asc" }, { code: "asc" }],
     }),
     prisma.machineLog.findMany({ where: { dateKey } }),
     prisma.guestAssignment.findMany({ where: { dateKey, kind: "machine" } }),
   ]);
+  const machines = sortMachinesByEntryDate(machinesRaw);
 
   const unitMap = new Map(units.map((u) => [u.id, u]));
   const logMap = new Map(logs.map((l) => [l.machineId, l]));
@@ -78,7 +79,11 @@ export async function GET(req: NextRequest) {
   let heavyStopped = 0,
     lightStopped = 0;
 
+  const groupCounters = new Map<string, number>();
   const rows = machines.map((m, idx) => {
+    const gk = getMachineGroupKey(m.category, m.ownershipType);
+    const groupIdx = (groupCounters.get(gk) || 0) + 1;
+    groupCounters.set(gk, groupIdx);
     const l = logMap.get(m.id);
     const st = l?.status || "unlogged";
     const hrs = st === "active" ? Number(l?.hours) || 0 : 0;
@@ -122,6 +127,9 @@ export async function GET(req: NextRequest) {
 
     return {
       idx: idx + 1,
+      groupIdx,
+      groupLabel: getMachineGroupLabel(m.category, m.ownershipType),
+      startDate: m.startDate || "—",
       code: m.code,
       type: m.type,
       category: m.category,
@@ -149,8 +157,8 @@ export async function GET(req: NextRequest) {
   const heavyPct = heavyTotal > 0 ? Math.round((heavyActive / heavyTotal) * 100) : 0;
   const lightPct = lightTotal > 0 ? Math.round((lightActive / lightTotal) * 100) : 0;
 
-  const companyName = settings?.companyName || "شرکت نمونه";
-  const projectName = settings?.projectName || "پروژه خط انتقال گاز ۵۶ اینچ کارگاه نمونه - تبریز";
+  const companyName = settings?.companyName || "شرکت نمونه صنعتی";
+  const projectName = settings?.projectName || "پروژه اجرایی نمونه";
   const fontCss = getVazirmatnFontCss();
 
   const html = `<!DOCTYPE html>
@@ -244,7 +252,7 @@ export async function GET(req: NextRequest) {
     .sigs{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
     .sig{background:var(--card);border:1px solid #cbd5e1;border-radius:10px;padding:10px 12px;text-align:center;font-size:.8rem;font-weight:700;min-height:66px;color:var(--sec)}
     @media(max-width:640px){.sigs{grid-template-columns:1fr}}
-    @media print{.no-print{display:none!important}body{background:#fff}.wrap{padding:0;max-width:100%}#machCompactWrap{display:none!important}#machTableWrap{display:block!important}.tbl-scroll{overflow:visible!important;border:none!important}table{min-width:0!important;font-size:.74rem}thead th{background:#f1f5f9!important;color:#0f172a!important;border-bottom:2px solid #334155!important}tfoot td{background:#e2e8f0!important}}
+    @media print{@page{size:A4 landscape;margin:7mm}.no-print{display:none!important}body{background:#fff}.wrap{padding:0;max-width:100%}#machCompactWrap{display:none!important}#machTableWrap{display:block!important}.tbl-scroll{overflow:visible!important;border:none!important}table{min-width:0!important;width:100%!important;font-size:.72rem}thead{display:table-header-group}tr{break-inside:avoid}thead th{background:#f1f5f9!important;color:#0f172a!important;border-bottom:2px solid #334155!important}tfoot td{background:#e2e8f0!important}}
   </style>
 </head>
 <body>
@@ -346,6 +354,10 @@ export async function GET(req: NextRequest) {
                 </div>
               </div>
               <div class="mcr-sub">
+                <span>${esc(r.groupLabel)} (#${toFa(r.groupIdx)})</span>
+                <span>·</span>
+                <span>ورود: ${esc(r.startDate)}</span>
+                <span>·</span>
                 <span>${esc(r.unitName)}</span>
                 <span>·</span>
                 <span>${esc(r.owner)}</span>

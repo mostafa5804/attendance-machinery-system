@@ -11,7 +11,7 @@ function getJwtSecretKey(): Uint8Array {
   if (!raw && process.env.NODE_ENV === "production") {
     throw new Error("JWT_SECRET environment variable must be set in production.");
   }
-  return new TextEncoder().encode(raw || "change-me-dev-only-jwt-secret");
+  return new TextEncoder().encode(raw || "attendance-dev-only-secret-change-me");
 }
 
 export type UserRole = "SUPERVISOR" | "SITE_SUPERVISOR" | "MANAGER" | "ADMIN_HR" | "PANTRY";

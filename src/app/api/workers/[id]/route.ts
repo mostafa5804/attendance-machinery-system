@@ -9,7 +9,7 @@ const patchSchema = z.object({
   lastName: z.string().min(1).optional(),
   code: z.string().min(1).optional(),
   role: z.string().min(1).optional(),
-  empType: z.enum(["پرسنل", "نظارت", "مشاور", "کرمان"]).optional(),
+  empType: z.string().min(1).max(60).optional(),
   unitId: z.string().min(1).optional(),
   phone: z.string().optional(),
   nationalId: z.string().optional(),

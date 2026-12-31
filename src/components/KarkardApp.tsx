@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   Bell,
+  CalendarDays,
   CheckCircle2,
   FileBarChart2,
   Grid3X3,
@@ -405,6 +406,8 @@ export default function KarkardApp({ initialUser }: { initialUser: UserLiteDTO }
     return jalaliToDateKey(jy, jm, jDay);
   };
 
+  const pendingLeaves = data?.pendingLeaveCount || 0;
+
   // Build grouped role-based navigation for KarkardShell
   const navItems: ShellNavItem[] = useMemo(() => {
     if (isExecutivePanel) {
@@ -419,6 +422,7 @@ export default function KarkardApp({ initialUser }: { initialUser: UserLiteDTO }
         { id: "trends", label: "روند و مقایسه ماهانه", shortLabel: "روند", group: "کارکرد و حقوق", icon: TrendingUp },
         { id: "transfers", label: "جابه‌جایی و اکیپ", shortLabel: "جابه‌جایی", group: "کنترل و نظارت", icon: ArrowLeftRight, badge: pendingTr, badgeColor: "amber" },
         { id: "alerts", label: "هشدارها", shortLabel: "هشدار", group: "کنترل و نظارت", icon: Bell, badge: openAlerts, badgeColor: "red" },
+        { id: "leaves", label: "درخواست‌های مرخصی", shortLabel: "مرخصی", group: "کنترل و نظارت", icon: CalendarDays, badge: pendingLeaves, badgeColor: "sky" },
         { id: "locks", label: "قفل و درخواست‌ها", shortLabel: "قفل", group: "کنترل و نظارت", icon: Lock, badge: pendingUnlockReqs, badgeColor: "sky" },
         { id: "personnel", label: "مدیریت نفرات", shortLabel: "پرسنل", group: "مدیریت پایه", icon: UserPlus },
         { id: "machines", label: "مدیریت ماشین‌آلات", shortLabel: "ماشین‌آلات", group: "مدیریت پایه", icon: Truck },
@@ -429,6 +433,7 @@ export default function KarkardApp({ initialUser }: { initialUser: UserLiteDTO }
     if (effectiveRole === "SUPERVISOR") {
       return [
         { id: "home", label: "ثبت روزانه واحد", shortLabel: "ثبت روز", group: "عملیات واحد", icon: Home },
+        { id: "leaves", label: "درخواست مرخصی", shortLabel: "مرخصی", group: "عملیات واحد", icon: CalendarDays, badge: pendingLeaves, badgeColor: "sky" },
         { id: "myMonthly", label: "کارکرد ماهانه واحد", shortLabel: "ماهانه", group: "گزارش و کارتابل", icon: Grid3X3 },
         { id: "unlocks", label: "درخواست بازگشایی", shortLabel: "بازگشایی", group: "گزارش و کارتابل", icon: Unlock, badge: pendingUnlockReqs, badgeColor: "sky" },
         { id: "transfers", label: "جابه‌جایی", shortLabel: "جابه‌جایی", group: "گزارش و کارتابل", icon: ArrowLeftRight, badge: pendingTr, badgeColor: "amber" },
@@ -450,7 +455,7 @@ export default function KarkardApp({ initialUser }: { initialUser: UserLiteDTO }
       { id: "unlocks", label: "درخواست‌های بازگشایی", shortLabel: "بازگشایی", group: "امور اداری", icon: Unlock },
       { id: "alerts", label: "هشدارهای پرسنلی", shortLabel: "هشدار", group: "امور اداری", icon: Bell, badge: openAlerts, badgeColor: "red" },
     ];
-  }, [effectiveRole, isExecutivePanel, openAlerts, pendingTr, pendingUnlockReqs]);
+  }, [effectiveRole, isExecutivePanel, openAlerts, pendingTr, pendingUnlockReqs, pendingLeaves]);
 
   const activeTab = isExecutivePanel
     ? managerTab
@@ -561,8 +566,8 @@ export default function KarkardApp({ initialUser }: { initialUser: UserLiteDTO }
       )}
 
       <KarkardShell
-        companyName={data?.settings.companyName || "شرکت نمونه"}
-        projectName={data?.settings.projectName || "پروژه خط انتقال گاز ۵۶ اینچ کارگاه نمونه - تبریز"}
+        companyName={data?.settings.companyName || "شرکت نمونه صنعتی"}
+        projectName={data?.settings.projectName || "پروژه اجرایی نمونه"}
         logoDataUrl={data?.settings.logoDataUrl || ""}
         pageTitle={activeNavTitle}
         userFullName={initialUser.fullName}
@@ -909,6 +914,7 @@ export default function KarkardApp({ initialUser }: { initialUser: UserLiteDTO }
           worker={modal.worker}
           units={data.units}
           users={data.users}
+          workerCategoriesJson={data.settings.workerCategoriesJson}
           onClose={() => setModal(null)}
           onSaved={() => loadData(viewMonth)}
           onToast={showToast}
@@ -925,6 +931,7 @@ export default function KarkardApp({ initialUser }: { initialUser: UserLiteDTO }
       )}
       {data && modal?.type === "workerDeductions" && (
         <WorkerDeductionsModal
+          userRole={data.user.role}
           worker={modal.worker}
           monthKey={data.viewMonthKey}
           attendance={data.attendance}

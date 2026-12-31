@@ -128,10 +128,27 @@ export function isJalaliLeap(jy: number): boolean {
   return Math.round((d2 - d1) / 86400000) === 2;
 }
 
+export function isJalaliLeapYear(year: number): boolean {
+  return isJalaliLeap(year);
+}
+
 export function getDaysInJalaliMonth(jy: number, jm: number): number {
   if (jm <= 6) return 31;
   if (jm <= 11) return 30;
-  return isJalaliLeap(jy) ? 30 : 29;
+  return isJalaliLeapYear(jy) ? 30 : 29;
+}
+
+export function getJalaliMonthDays(year: number, month: number): number {
+  return getDaysInJalaliMonth(year, month);
+}
+
+export function getMachineryMonthBasisDays(
+  jy: number,
+  jm: number,
+  basis?: string | null
+): number {
+  if (basis === "FIXED_30") return 30;
+  return getJalaliMonthDays(jy, jm);
 }
 
 export function monthKeyFrom(jy: number, jm: number): string {
